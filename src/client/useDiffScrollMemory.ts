@@ -66,12 +66,24 @@ export function useDiffScrollMemory(options: DiffScrollMemoryOptions): DiffScrol
     if (scroller == null) return
     let frame: number | null = null
     let scrolledViewKey: string | null = null
+    // A held pointer or touch (scrollbar drag, slow touch scroll) stays reader intent until it ends.
+    let gestureActive = false
+    const startGesture = () => {
+      gestureActive = true
+      markIntent()
+    }
+    const endGesture = () => {
+      if (!gestureActive) return
+      gestureActive = false
+      // Momentum scrolling continues briefly after release.
+      markIntent()
+    }
     const capture = () => {
       frame = null
       const current = latest.current
       // Only the reader's scrolling is recorded. Restores, scroll resets, and files above the viewport
       // loading or resizing also move scrollTop; recording those could store a transient position.
-      if (performance.now() - lastIntent.current > INTENT_WINDOW_MS) return
+      if (!gestureActive && performance.now() - lastIntent.current > INTENT_WINDOW_MS) return
       if (!scroller.isConnected || scrolledViewKey !== current.viewKey) return
       pending.current = {
         viewKey: current.viewKey,
@@ -86,14 +98,20 @@ export function useDiffScrollMemory(options: DiffScrollMemoryOptions): DiffScrol
     }
     // Wheel, touch, scrollbar drags, and keyboard scrolling all start with one of these.
     const listenerOptions = { capture: true, passive: true } as const
-    const inputs = ['wheel', 'pointerdown', 'touchstart', 'keydown'] as const
+    const inputs = ['wheel', 'keydown'] as const
+    const gestureStarts = ['pointerdown', 'touchstart'] as const
+    const gestureEnds = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur'] as const
     for (const event of inputs) scroller.addEventListener(event, markIntent, listenerOptions)
+    for (const event of gestureStarts) scroller.addEventListener(event, startGesture, listenerOptions)
+    for (const event of gestureEnds) window.addEventListener(event, endGesture, listenerOptions)
     scroller.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('pagehide', flushSave)
     return () => {
       if (frame != null) window.cancelAnimationFrame(frame)
       flushSave()
       for (const event of inputs) scroller.removeEventListener(event, markIntent, listenerOptions)
+      for (const event of gestureStarts) scroller.removeEventListener(event, startGesture, listenerOptions)
+      for (const event of gestureEnds) window.removeEventListener(event, endGesture, listenerOptions)
       scroller.removeEventListener('scroll', onScroll)
       window.removeEventListener('pagehide', flushSave)
     }

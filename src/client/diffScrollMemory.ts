@@ -63,7 +63,8 @@ export function captureDiffScrollAnchor(
  * frame can resolve it. Null leaves the view alone.
  *
  * Same patch: the anchored line, else the file offset, else the raw scrollTop.
- * Changed patch: only within the anchored file, if it is still part of the diff.
+ * Changed patch: only within the anchored file, if it is still part of the diff; the old file
+ * offset may now point past the file's end, so an unresolved line falls back to the file header.
  */
 export function resolveDiffScrollTarget(
   anchor: DiffScrollAnchor,
@@ -79,8 +80,8 @@ export function resolveDiffScrollTarget(
     const lineTop = locator.lineTop(anchor.fileId, fileTop, anchor.line)
     if (lineTop != null) return { position: Math.max(0, lineTop + anchor.lineOffset), exact: true }
   }
-  const offset = sameContent ? anchor.fileOffset : Math.max(0, anchor.fileOffset)
-  return { position: Math.max(0, fileTop + offset), exact: anchor.line == null }
+  if (!sameContent) return { position: Math.max(0, fileTop), exact: anchor.line == null }
+  return { position: Math.max(0, fileTop + anchor.fileOffset), exact: anchor.line == null }
 }
 
 function readEntries(): Record<string, StoredEntry> {

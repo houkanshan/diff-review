@@ -82,6 +82,13 @@ describe('diff scroll anchors', () => {
     expect(resolveDiffScrollTarget(anchor, 'k2', locator({ 'b.ts': 100 }))).toEqual({ position: 355, exact: true })
     expect(resolveDiffScrollTarget(anchor, 'k2', locator({ 'a.ts': 0 }))).toBeNull()
   })
+
+  it('falls back to the file header, not the stale offset, when a changed patch lost the line', () => {
+    const anchor = captureDiffScrollAnchor('k1', 655, locator({ 'b.ts': 400 }))
+    // b.ts shrank: the old 255px offset would land in c.ts at 600.
+    expect(resolveDiffScrollTarget(anchor, 'k2', locator({ 'b.ts': 400, 'c.ts': 600 }, { linesLaidOut: false })))
+      .toEqual({ position: 400, exact: false })
+  })
 })
 
 describe('diff scroll storage', () => {
