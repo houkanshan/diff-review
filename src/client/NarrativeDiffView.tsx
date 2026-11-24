@@ -6,6 +6,8 @@ import type { NarrativeGroup, ReviewLineAnnotation } from './annotationComposer'
 export interface NarrativeDiffViewHandle {
   scrollToFile(id: string): void
   scrollToAnnotation(id: string, line: number, side: SelectionSide, align?: 'start' | 'center'): void
+  /** The mounted virtualized file, for line geometry; undefined while the file is outside the render window. */
+  getFileLayout(id: string): VirtualizedFileDiff<ReviewLineAnnotation> | undefined
 }
 
 type Props = {
@@ -101,6 +103,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
     return {
       scrollToFile: (id) => navigate(id),
       scrollToAnnotation: (id, line, side, align = 'center') => navigate(id, { line, side, align }),
+      getFileLayout: (id) => instances.current.get(id),
     }
   }, [])
 

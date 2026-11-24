@@ -114,6 +114,7 @@ import {
 
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
+import { difftasticScrollLocator, domFileTops, pierreScrollLocator, useDiffScrollMemory } from './useDiffScrollMemory'
 import { NarrativeDiffView, revealNarrativeLine, type NarrativeDiffViewHandle } from './NarrativeDiffView'
 import { issueReferenceKey, parseIssueReferenceUrl, remarkIssueReferences } from '../shared/markdown'
 import {
@@ -1247,9 +1248,10 @@ function ReviewWorkspace({
   const diffWorkspaceRef = useRef<HTMLDivElement>(null)
   const [diffScroller, setDiffScroller] = useState<HTMLElement | null>(null)
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
-  const pullRequestScrollPositions = useRef<Record<PullRequestViewMode, number>>({
+  // null: leave that view's scroller where it is (the diff restores its remembered position itself).
+  const pullRequestScrollPositions = useRef<Record<PullRequestViewMode, number | null>>({
     overview: 0,
-    diff: 0,
+    diff: null,
   })
   const [selection, setSelection] = useState<CodeViewLineSelection | null>(null)
   const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(null)
@@ -1343,7 +1345,7 @@ function ReviewWorkspace({
       return
     }
     setPullRequestView('overview')
-    pullRequestScrollPositions.current = { overview: 0, diff: 0 }
+    pullRequestScrollPositions.current = { overview: 0, diff: null }
     window.requestAnimationFrame(() => {
       if (overviewScrollRef.current != null) overviewScrollRef.current.scrollTop = 0
       const diffScroller = diffWorkspaceRef.current?.querySelector<HTMLElement>('.diff-view')
@@ -1726,6 +1728,29 @@ function ReviewWorkspace({
     setDiffScroller(diffWorkspaceRef.current?.querySelector<HTMLElement>('.diff-view') ?? null)
   }, [items.length, layout, renderer, resolvedTheme, session.id, session.patch, narrativeMode, pullRequestView])
 
+  // One remembered position per session (a target at one revision) and commit selection within it.
+  const diffScrollMemory = useDiffScrollMemory({
+    scroller: diffScroller,
+    viewKey: `${session.id}:${session.selectedCommitStart ?? ''}..${session.selectedCommitEnd ?? ''}`,
+    contentKey: sessionContentKey,
+    locator: (scroller) => {
+      if (renderer === 'difftastic') return difftasticScrollLocator(scroller)
+      if (narrativeMode) {
+        return pierreScrollLocator(domFileTops(scroller), (id) => narrativeViewerRef.current?.getFileLayout(id))
+      }
+      const viewer = viewerRef.current?.getInstance()
+      const rendered = new Map(viewer?.getRenderedItems().map((item) => [item.id, item]))
+      return pierreScrollLocator(
+        items.map((item) => ({ id: item.id, top: viewer?.getTopForItem(item.id) })),
+        (id) => {
+          const item = rendered.get(id)
+          return item?.type === 'diff' ? item.instance : undefined
+        },
+      )
+    },
+  })
+  const diffNavigated = diffScrollMemory.navigated
+
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
       lastPointerRef.current = { x: event.clientX, y: event.clientY }
@@ -1977,9 +2002,8 @@ function ReviewWorkspace({
         const nextScroller = next === 'overview'
           ? overviewScrollRef.current
           : diffWorkspaceRef.current?.querySelector<HTMLElement>('.diff-view')
-        if (nextScroller != null) {
-          nextScroller.scrollTop = pullRequestScrollPositions.current[next]
-        }
+        const position = pullRequestScrollPositions.current[next]
+        if (nextScroller != null && position != null) nextScroller.scrollTop = position
       })
     })
   }, [pullRequestView])
@@ -1990,6 +2014,7 @@ function ReviewWorkspace({
       return
     }
     if (activity.kind !== 'review-comment' || activity.line == null) return
+    diffNavigated()
     const lineNumber = activity.line
     switchPullRequestView('diff')
     const fileId = activity.path
@@ -2017,9 +2042,10 @@ function ReviewWorkspace({
         })
       })
     })
-  }, [narrativeMode, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
+  }, [diffNavigated, narrativeMode, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
 
   const selectFile = useCallback((id: string) => {
+    diffNavigated()
     setActiveFilePath(id)
     setFileCollapsed(id, false)
     setPanelsOpen(false)
@@ -2032,13 +2058,14 @@ function ReviewWorkspace({
       if (narrativeMode) narrativeViewerRef.current?.scrollToFile(id)
       else viewerRef.current?.scrollTo({ type: 'item', id, align: 'start', offset: 8 })
     })
-  }, [narrativeMode, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
+  }, [diffNavigated, narrativeMode, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
 
   const scopeNavigationFrame = useRef<number | null>(null)
   useEffect(() => () => {
     if (scopeNavigationFrame.current != null) window.cancelAnimationFrame(scopeNavigationFrame.current)
   }, [])
   const navigateToScopeLine = useCallback((fileId: string, side: 'old' | 'new', lineNumber: number, depth: number) => {
+    diffNavigated()
     const selectionSide = side === 'old' ? 'deletions' : 'additions'
     if (narrativeMode) {
       narrativeViewerRef.current?.scrollToAnnotation(fileId, lineNumber, selectionSide, 'start')
@@ -2065,9 +2092,10 @@ function ReviewWorkspace({
       viewer.scrollTo({ type: 'line', id: fileId, lineNumber, side: selectionSide, align: 'start', offset })
     }
     tick()
-  }, [narrativeMode])
+  }, [diffNavigated, narrativeMode])
 
   const navigateToAnnotation = useCallback((annotation: SessionAnnotation) => {
+    diffNavigated()
     const fileId = fileIdForAnnotation(annotation, parsedFiles)
     setActiveFilePath(fileId)
     setFileCollapsed(fileId, false)
@@ -2096,7 +2124,7 @@ function ReviewWorkspace({
       align: 'center',
       behavior: 'smooth-auto',
     })
-  }, [narrativeMode, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
+  }, [diffNavigated, narrativeMode, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
     <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? 'other'}>
@@ -2439,6 +2467,7 @@ function ReviewWorkspace({
                 }}
                 onSetViewed={setViewed}
                 onVisibleFileChange={setActiveFilePath}
+                onScrollerChange={setDiffScroller}
                 renderAnnotation={(annotation, replies) => renderInlineAnnotation(annotation, replies, true)}
               />
             ) : (

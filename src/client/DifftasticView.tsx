@@ -140,6 +140,8 @@ type DifftasticViewProps = {
   onToggleCollapsed(filePath: string): void
   onSetViewed(filePath: string, viewed: boolean): Promise<void>
   onVisibleFileChange?(filePath: string): void
+  /** Receives the scrolling `.diff-view`, which mounts only once difftastic availability is known. */
+  onScrollerChange?(element: HTMLElement | null): void
   renderAnnotation(
     annotation: SessionAnnotation,
     replies: SessionAnnotation[],
@@ -201,6 +203,7 @@ function DifftasticFiles({
   onToggleCollapsed,
   onSetViewed,
   onVisibleFileChange,
+  onScrollerChange,
   renderAnnotation,
 }: DifftasticViewProps) {
   const hover = useMemo(() => ({
@@ -218,6 +221,7 @@ function DifftasticFiles({
       }}
     >
     <div
+      ref={onScrollerChange}
       className="diff-view difftastic-view"
       onPointerOver={(event) => {
         const gutter = gutterFromTarget(event.target, event.currentTarget)
