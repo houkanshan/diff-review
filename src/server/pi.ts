@@ -33,9 +33,11 @@ import type {
   PiChatPage,
   PiReviewRun,
   PiReviewStatus,
+  PullRequestDetails,
   ReviewSession,
 } from '../shared/types.js'
 import { AppError } from './errors.js'
+import { getPullRequestDetails } from './github.js'
 import {
   type ChatModelSelection,
   cachedPiChatModels,
@@ -49,6 +51,12 @@ import { ReviewStore } from './store.js'
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000
 const RPC_COMMAND_TIMEOUT_MS = 30_000
+const PR_CONTEXT_BODY_LIMIT = 4_000
+
+export type PullRequestDetailsLoader = (
+  repositoryRoot: string,
+  pullRequestNumber: number,
+) => Promise<PullRequestDetails>
 
 interface RpcHandle {
   chatKey: string
@@ -91,6 +99,7 @@ export class PiReviewRunner {
       overlay: PiChatOverlay | null,
       transcriptRevision: string,
     ) => void = () => undefined,
+    private readonly loadPullRequest: PullRequestDetailsLoader = getPullRequestDetails,
   ) {}
 
   initialize(): void {
@@ -228,6 +237,8 @@ export class PiReviewRunner {
       const handle = await this.ensureRpc(
         run,
         sessionId,
+        session.repositoryRoot,
+        session.target.number,
         session.revisionBaseOid,
         session.revisionHeadOid,
       )
@@ -298,6 +309,17 @@ export class PiReviewRunner {
     unqueueSteer(overlay, message)
     this.emitChat(handle.sessionId, true)
     throw new AppError('PI_CHAT_REJECTED', response.error ?? 'Pi rejected the message')
+  }
+
+  /** Best-effort PR summary for the chat system prompt; GitHub failures must not block chat. */
+  private async pullRequestContext(
+    repositoryRoot: string,
+    pullRequestNumber: number,
+    baseOid: string,
+    headOid: string,
+  ): Promise<string> {
+    const details = await this.loadPullRequest(repositoryRoot, pullRequestNumber).catch(() => null)
+    return buildPullRequestContext(pullRequestNumber, baseOid, headOid, details)
   }
 
   async reconcileAndCleanup(): Promise<void> {
@@ -391,6 +413,8 @@ export class PiReviewRunner {
   private async ensureRpc(
     run: PiReviewRun,
     sessionId: string,
+    repositoryRoot: string,
+    pullRequestNumber: number,
     baseOid: string,
     headOid: string,
   ): Promise<RpcHandle> {
@@ -420,6 +444,8 @@ export class PiReviewRunner {
       '--tools',
       'read,bash,grep,find,ls',
       ...model.args,
+      '--append-system-prompt',
+      await this.pullRequestContext(repositoryRoot, pullRequestNumber, baseOid, headOid),
     ]
     if (sessionPath != null && pathExists(sessionPath)) {
       args.push('--session', sessionPath)
@@ -827,6 +853,48 @@ function spawnPiChatModel(
     ? selection.model
     : defaultPiChatModel(models)
   return { args: piChatCliArgs(stored), key: piChatModelKey(stored) }
+}
+
+export function buildPullRequestContext(
+  pullRequestNumber: number,
+  baseOid: string,
+  headOid: string,
+  details: PullRequestDetails | null,
+): string {
+  const lines = [
+    'Diff Review context: the user is reviewing a GitHub pull request in this chat.',
+    `Pull request: #${pullRequestNumber}${details == null ? '' : ` — ${details.title}`}`,
+  ]
+  if (details != null) {
+    const state = details.isDraft && details.state === 'OPEN' ? 'OPEN (draft)' : details.state
+    lines.push(
+      `URL: ${details.url}`,
+      `State: ${state}`,
+      `Author: ${details.author.login}`,
+      `Branches: ${details.headRefName} → ${details.baseRefName}`,
+    )
+    if (details.labels.length > 0) {
+      lines.push(`Labels: ${details.labels.map((label) => label.name).join(', ')}`)
+    }
+  }
+  lines.push(
+    `Reviewed revision: git diff ${baseOid} ${headOid} -- (this worktree is checked out at ${headOid})`,
+  )
+  if (details != null && details.headRefOid !== headOid) {
+    lines.push(`Note: the PR head on GitHub is now ${details.headRefOid}; this chat reviews the revision above.`)
+  }
+  const body = details?.body.trim() ?? ''
+  if (body) {
+    const truncated = body.length > PR_CONTEXT_BODY_LIMIT
+    lines.push(
+      '',
+      'PR description (author-provided, may be outdated):',
+      '<pr-description>',
+      truncated ? `${body.slice(0, PR_CONTEXT_BODY_LIMIT)}\n…[truncated]` : body,
+      '</pr-description>',
+    )
+  }
+  return lines.join('\n')
 }
 
 function buildExplainPrompt(

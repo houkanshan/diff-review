@@ -40,7 +40,7 @@ import {
   stageReviewFile,
   validateAnnotationTarget,
 } from '../src/server/git.js'
-import { LOCAL_CHANGES_OID } from '../src/shared/types.js'
+import { LOCAL_CHANGES_OID, type PullRequestDetails } from '../src/shared/types.js'
 import { ApiHandler } from '../src/server/api.js'
 import { PiReviewRunner } from '../src/server/pi.js'
 import { ReviewStore } from '../src/server/store.js'
@@ -934,7 +934,7 @@ describe('local review storage', () => {
     const originalOutput = process.env.PI_TEST_OUTPUT
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`
     process.env.PI_TEST_OUTPUT = output
-    const runner = new PiReviewRunner(store, () => undefined)
+    const runner = new PiReviewRunner(store, () => undefined, undefined, loadFakePullRequest)
 
     try {
       const sent = await runner.send(session.id, 'Emphasize how the data model changed.')
@@ -974,7 +974,13 @@ describe('local review storage', () => {
       expect(lines[1]).toBe(session.revisionHeadOid)
       expect(lines.join('\n')).not.toContain(`diff-review annotate ${session.id}`)
       expect(lines.join('\n')).not.toContain('Help someone review PR #42.')
-      expect(lines).not.toContain('--append-system-prompt')
+      const systemPrompt = lines.slice(lines.indexOf('--append-system-prompt') + 1).join('\n')
+      expect(systemPrompt).toContain('Pull request: #42 — Rework data model')
+      expect(systemPrompt).toContain('URL: https://github.com/acme/repo/pull/42')
+      expect(systemPrompt).toContain('Author: octocat')
+      expect(systemPrompt).toContain('Branches: feature → main')
+      expect(systemPrompt).toContain(`git diff ${session.revisionBaseOid} ${session.revisionHeadOid} --`)
+      expect(systemPrompt).toContain('<pr-description>\nMoves accounts into a new table.\n</pr-description>')
       expect(lines).toContain('--model')
       expect(lines).toContain('openai-codex/gpt-6.1-sol')
       expect(lines).toContain('--thinking')
@@ -1035,7 +1041,7 @@ describe('local review storage', () => {
     const originalOutput = process.env.PI_TEST_OUTPUT
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`
     process.env.PI_TEST_OUTPUT = output
-    const runner = new PiReviewRunner(store, () => undefined)
+    const runner = new PiReviewRunner(store, () => undefined, undefined, unavailablePullRequest)
     const choice = {
       provider: 'openai-codex',
       modelId: 'gpt-6-sol',
@@ -1118,7 +1124,7 @@ describe('local review storage', () => {
     const originalOutput = process.env.PI_TEST_OUTPUT
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`
     process.env.PI_TEST_OUTPUT = output
-    const runner = new PiReviewRunner(store, () => undefined)
+    const runner = new PiReviewRunner(store, () => undefined, undefined, unavailablePullRequest)
     try {
       expect(first.revisionHeadOid).not.toBe(later.revisionHeadOid)
       await runner.send(first.id, 'What moved?')
@@ -1143,7 +1149,9 @@ describe('local review storage', () => {
       expect(git(status.worktreePath, ['rev-parse', 'HEAD']).trim()).toBe(later.revisionHeadOid)
       const spawned = readFileSync(output, 'utf8')
       expect(spawned).toContain(later.revisionHeadOid)
-      expect(spawned).not.toContain('--append-system-prompt')
+      expect(spawned).toContain('--append-system-prompt')
+      expect(spawned).toContain('Pull request: #42\nReviewed revision:')
+      expect(spawned).not.toContain('<pr-description>')
       expect(spawned).toContain('--session')
     } finally {
       runner.close()
@@ -2618,4 +2626,40 @@ async function waitFor(condition: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('Timed out waiting for asynchronous work')
+}
+
+async function loadFakePullRequest(_root: string, number: number): Promise<PullRequestDetails> {
+  return {
+    number,
+    title: 'Rework data model',
+    url: `https://github.com/acme/repo/pull/${number}`,
+    state: 'OPEN',
+    isDraft: false,
+    baseRefName: 'main',
+    headRefName: 'feature',
+    additions: 1,
+    deletions: 0,
+    createdAt: '2026-03-01T10:00:00Z',
+    updatedAt: '2026-03-01T11:00:00Z',
+    author: { login: 'octocat', name: null, avatarUrl: null },
+    assignees: [],
+    reviewers: [],
+    labels: [],
+    checkStatus: 'none',
+    commentCount: 0,
+    body: 'Moves accounts into a new table.',
+    mergedBy: null,
+    mergeCommitOid: null,
+    mergeable: 'MERGEABLE',
+    conflictFiles: [],
+    issueReferences: [],
+    baseRefOid: 'base',
+    headRefOid: 'head',
+    checks: [],
+    activity: [],
+  }
+}
+
+async function unavailablePullRequest(): Promise<PullRequestDetails> {
+  throw new Error('gh unavailable')
 }
