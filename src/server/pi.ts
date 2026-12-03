@@ -51,6 +51,8 @@ import { ReviewStore } from './store.js'
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000
 const RPC_COMMAND_TIMEOUT_MS = 30_000
+/** Idle Pi RPC processes exit after this long; the next message resumes the saved session. */
+const RPC_IDLE_TIMEOUT_MS = 15 * 60 * 1000
 const PR_CONTEXT_BODY_LIMIT = 4_000
 
 export type PullRequestDetailsLoader = (
@@ -74,6 +76,7 @@ interface RpcHandle {
   watchPath: string | null
   overlay: LivePiOverlay | null
   closed: boolean
+  idleTimer: NodeJS.Timeout | null
 }
 
 interface RpcResponse {
@@ -100,6 +103,7 @@ export class PiReviewRunner {
       transcriptRevision: string,
     ) => void = () => undefined,
     private readonly loadPullRequest: PullRequestDetailsLoader = getPullRequestDetails,
+    private readonly rpcIdleTimeoutMs = RPC_IDLE_TIMEOUT_MS,
   ) {}
 
   initialize(): void {
@@ -223,6 +227,7 @@ export class PiReviewRunner {
 
     const chatKey = chatModelKey(session)
     this.startingChats.add(chatKey)
+    this.clearIdleTimer(this.rpcs.get(chatKey))
     this.emitChat(sessionId)
     try {
       const run = await this.ensureRun(
@@ -288,6 +293,8 @@ export class PiReviewRunner {
       throw error
     } finally {
       this.startingChats.delete(chatKey)
+      const handle = this.rpcs.get(chatKey)
+      if (handle != null && handle.overlay?.working !== true) this.scheduleIdleStop(handle)
       this.emitChat(sessionId, true)
     }
     return this.getChat(sessionId)
@@ -478,6 +485,7 @@ export class PiReviewRunner {
       watchPath: sessionPath,
       overlay: null,
       closed: false,
+      idleTimer: null,
     }
     this.rpcs.set(chatKey, handle)
     this.activeRuns.add(run.id)
@@ -596,6 +604,7 @@ export class PiReviewRunner {
         })
         this.watchSession(handle, this.store.getPiReviewRun(handle.runId))
       }
+      this.scheduleIdleStop(handle)
     }
     if (changed) this.emitChat(handle.sessionId)
   }
@@ -690,6 +699,34 @@ export class PiReviewRunner {
     this.chatEmitTimers.set(chatKey, timer)
   }
 
+  /** Stops a settled Pi process after the idle timeout so each opened PR does not keep one alive. */
+  private scheduleIdleStop(handle: RpcHandle): void {
+    this.clearIdleTimer(handle)
+    if (handle.closed) return
+    const timer = setTimeout(() => {
+      handle.idleTimer = null
+      if (handle.closed || this.rpcs.get(handle.chatKey) !== handle) return
+      if (
+        handle.overlay?.working === true
+        || handle.pending.size > 0
+        || this.startingChats.has(handle.chatKey)
+      ) {
+        this.scheduleIdleStop(handle)
+        return
+      }
+      this.stopRpc(handle)
+      this.emitChat(handle.sessionId, true)
+    }, this.rpcIdleTimeoutMs)
+    timer.unref()
+    handle.idleTimer = timer
+  }
+
+  private clearIdleTimer(handle: RpcHandle | null | undefined): void {
+    if (handle?.idleTimer == null) return
+    clearTimeout(handle.idleTimer)
+    handle.idleTimer = null
+  }
+
   private failRpc(handle: RpcHandle, error: unknown): void {
     this.settleRpc(handle, error instanceof Error ? error.message : String(error))
   }
@@ -697,6 +734,7 @@ export class PiReviewRunner {
   private settleRpc(handle: RpcHandle, failure: string | null): void {
     if (handle.closed) return
     handle.closed = true
+    this.clearIdleTimer(handle)
     handle.watcher?.close()
     handle.watcher = null
     handle.dirWatcher?.close()
@@ -729,6 +767,7 @@ export class PiReviewRunner {
 
   private stopRpc(handle: RpcHandle): void {
     if (this.rpcs.get(handle.chatKey) === handle) this.rpcs.delete(handle.chatKey)
+    this.clearIdleTimer(handle)
     handle.watcher?.close()
     handle.watcher = null
     handle.dirWatcher?.close()

@@ -1161,6 +1161,75 @@ describe('local review storage', () => {
     }
   })
 
+  test('stops an idle Pi chat process and resumes its session on the next message', async () => {
+    const review = await resolveTarget(fixture.repository, {
+      kind: 'range',
+      expression: 'origin/main...HEAD',
+    })
+    const store = new ReviewStore(path.join(fixture.directory, 'pi-idle.db'))
+    const session = store.createSession(
+      fixture.repository,
+      'repo',
+      { kind: 'pr', number: 45 },
+      review,
+      false,
+    )
+    const bin = path.join(fixture.directory, 'pi-idle-bin')
+    mkdirSync(bin, { recursive: true })
+    const output = path.join(fixture.directory, 'pi-idle-output.txt')
+    copyFileSync(path.join(import.meta.dirname, 'fixtures/fake-pi-rpc.cjs'), path.join(bin, 'pi'))
+    chmodSync(path.join(bin, 'pi'), 0o755)
+    const originalPath = process.env.PATH
+    const originalOutput = process.env.PI_TEST_OUTPUT
+    process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`
+    process.env.PI_TEST_OUTPUT = output
+    const runner = new PiReviewRunner(store, () => undefined, undefined, unavailablePullRequest, 100)
+    try {
+      await runner.send(session.id, 'First question')
+      await waitFor(() => {
+        const chat = runner.getChat(session.id)
+        return chat.turns.length === 1 && !chat.busy
+      })
+      const running = runner.getStatus(session.id)
+      if (running.state === 'idle') throw new Error('Expected a Pi run')
+      const firstPid = running.activePid
+      expect(firstPid).not.toBeNull()
+      await waitFor(() => {
+        const status = runner.getStatus(session.id)
+        return status.state === 'completed' && status.activePid == null
+      })
+      await waitFor(() => {
+        try {
+          process.kill(firstPid!, 0)
+          return false
+        } catch {
+          return true
+        }
+      })
+      expect(runner.getChat(session.id).turns.map((turn) => turn.userText)).toEqual(['First question'])
+
+      await runner.send(session.id, 'Second question')
+      await waitFor(() => {
+        const chat = runner.getChat(session.id)
+        return chat.turns.length === 2 && !chat.busy
+      })
+      expect(runner.getChat(session.id).turns.map((turn) => turn.userText)).toEqual([
+        'First question',
+        'Second question',
+      ])
+      const resumed = runner.getStatus(session.id)
+      if (resumed.state === 'idle') throw new Error('Expected a Pi run')
+      expect(resumed.id).toBe(running.id)
+      expect(resumed.activePid).not.toBe(firstPid)
+      expect(readFileSync(output, 'utf8').split('\n')).toContain('--session')
+    } finally {
+      runner.close()
+      process.env.PATH = originalPath
+      if (originalOutput == null) delete process.env.PI_TEST_OUTPUT
+      else process.env.PI_TEST_OUTPUT = originalOutput
+    }
+  })
+
   test('runs Pi independently on another pull request while one chat is working', async () => {
     const review = await resolveTarget(fixture.repository, {
       kind: 'range',
