@@ -1230,6 +1230,61 @@ describe('local review storage', () => {
     }
   })
 
+  test('stops an idle Pi chat process after a rejected prompt and clears its pid', async () => {
+    const review = await resolveTarget(fixture.repository, {
+      kind: 'range',
+      expression: 'origin/main...HEAD',
+    })
+    const store = new ReviewStore(path.join(fixture.directory, 'pi-idle-reject.db'))
+    const session = store.createSession(
+      fixture.repository,
+      'repo',
+      { kind: 'pr', number: 46 },
+      review,
+      false,
+    )
+    const bin = path.join(fixture.directory, 'pi-idle-reject-bin')
+    mkdirSync(bin, { recursive: true })
+    copyFileSync(path.join(import.meta.dirname, 'fixtures/fake-pi-rpc.cjs'), path.join(bin, 'pi'))
+    chmodSync(path.join(bin, 'pi'), 0o755)
+    const originalPath = process.env.PATH
+    const originalReject = process.env.PI_TEST_REJECT_PROMPT
+    process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`
+    process.env.PI_TEST_REJECT_PROMPT = '1'
+    const runner = new PiReviewRunner(store, () => undefined, undefined, unavailablePullRequest, 100)
+    try {
+      await expect(runner.send(session.id, 'Rejected')).rejects.toMatchObject({
+        code: 'PI_CHAT_REJECTED',
+      })
+      const failed = runner.getStatus(session.id)
+      if (failed.state === 'idle') throw new Error('Expected a Pi run')
+      expect(failed.state).toBe('failed')
+      const pid = failed.activePid
+      expect(pid).not.toBeNull()
+      await waitFor(() => {
+        const status = runner.getStatus(session.id)
+        return status.state !== 'idle' && status.activePid == null
+      })
+      await waitFor(() => {
+        try {
+          process.kill(pid!, 0)
+          return false
+        } catch {
+          return true
+        }
+      })
+      const stopped = runner.getStatus(session.id)
+      if (stopped.state === 'idle') throw new Error('Expected a Pi run')
+      expect(stopped.state).toBe('failed')
+      expect(stopped.error).toBe('Prompt rejected by test')
+    } finally {
+      runner.close()
+      process.env.PATH = originalPath
+      if (originalReject == null) delete process.env.PI_TEST_REJECT_PROMPT
+      else process.env.PI_TEST_REJECT_PROMPT = originalReject
+    }
+  })
+
   test('runs Pi independently on another pull request while one chat is working', async () => {
     const review = await resolveTarget(fixture.repository, {
       kind: 'range',

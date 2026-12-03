@@ -91,6 +91,16 @@ process.stdin.on('data', (chunk) => {
     if (process.env.PI_TEST_OUTPUT && command.streamingBehavior) {
       fs.appendFileSync(process.env.PI_TEST_OUTPUT, `\nRPC prompt streamingBehavior=${command.streamingBehavior}`)
     }
+    if (process.env.PI_TEST_REJECT_PROMPT === '1') {
+      process.stdout.write(`${JSON.stringify({
+        type: 'response',
+        id: command.id,
+        command: 'prompt',
+        success: false,
+        error: 'Prompt rejected by test',
+      })}\n`)
+      continue
+    }
     if (process.env.PI_TEST_HOLD === '1' && command.streamingBehavior === 'steer') {
       steering.push(command.message)
       process.stdout.write(`${JSON.stringify({ type: 'response', id: command.id, command: 'prompt', success: true })}\n`)

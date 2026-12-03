@@ -783,7 +783,16 @@ export class PiReviewRunner {
     }
     this.activeRuns.delete(handle.runId)
     const run = this.store.getPiReviewRun(handle.runId)
-    if (run != null && (run.state === 'creating' || run.state === 'running')) {
+    if (
+      run != null
+      && run.state !== 'creating'
+      && run.state !== 'running'
+      && run.activePid != null
+      && run.activePid === handle.child.pid
+    ) {
+      this.store.updatePiReviewRun(handle.runId, { activePid: null })
+      this.onUpdate(run.sessionId)
+    } else if (run != null && (run.state === 'creating' || run.state === 'running')) {
       this.store.updatePiReviewRun(handle.runId, {
         state: 'completed',
         activePid: null,
