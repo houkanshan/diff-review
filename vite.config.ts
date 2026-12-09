@@ -33,8 +33,26 @@ function precompressAssets(): Plugin {
   }
 }
 
+// Host pages import `/embed.js` from the daemon origin. It re-exports the hashed embed entry,
+// so hosts get a stable URL while the hashed chunks stay immutable.
+function stableEmbedEntry(): Plugin {
+  return {
+    name: 'stable-embed-entry',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const entry = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunk.isEntry && chunk.name === 'embed')
+      if (entry == null) throw new Error('Missing embed entry chunk')
+      this.emitFile({ type: 'asset', fileName: 'embed.js', source: `export * from './${entry.fileName}'\n` })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), precompressAssets()],
+  plugins: [react(), precompressAssets(), stableEmbedEntry()],
+  experimental: {
+    // Chunks load relative to the importing module, so the embed works from a host page's origin.
+    renderBuiltUrl: (_filename, { hostType }) => hostType === 'js' ? { relative: true } : undefined,
+  },
   server: {
     port: 5173,
     proxy: {
@@ -44,5 +62,9 @@ export default defineConfig({
   build: {
     outDir: 'dist/client',
     emptyOutDir: true,
+    rollupOptions: {
+      input: { main: 'index.html', embed: 'src/client/embed.tsx' },
+      preserveEntrySignatures: 'exports-only',
+    },
   },
 })

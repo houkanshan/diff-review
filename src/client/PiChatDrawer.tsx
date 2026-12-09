@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { Drawer } from '@base-ui/react/drawer'
 import { Menu } from '@base-ui/react/menu'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -20,7 +21,6 @@ import {
   type ReactNode,
 } from 'react'
 import { Streamdown } from 'streamdown'
-import 'streamdown/styles.css'
 
 import { formatWorkDuration, PI_CHAT_PAGE_SIZE } from '../shared/piChat'
 import {
@@ -122,7 +122,7 @@ function PiChatDrawer({
       modal={false}
       disablePointerDismissal
     >
-      <Drawer.Portal>
+      <HostPortal portal={Drawer.Portal}>
         <Drawer.Viewport className="workspace-drawer-viewport pi-chat-drawer-viewport">
           <Drawer.Popup
             className="workspace-drawer-popup pi-chat-drawer-popup"
@@ -150,7 +150,7 @@ function PiChatDrawer({
             {open ? <PiChatConversation key={sessionId} sessionId={sessionId} /> : null}
           </Drawer.Popup>
         </Drawer.Viewport>
-      </Drawer.Portal>
+      </HostPortal>
     </Drawer.Root>
   )
 }
@@ -525,7 +525,7 @@ function PiChatChoiceMenu({
         <span>{value}</span>
         <ChevronIcon />
       </Menu.Trigger>
-      <Menu.Portal container={document.body}>
+      <HostPortal portal={Menu.Portal}>
         <Menu.Positioner className="popup-positioner" sideOffset={6} align="start">
           <Menu.Popup className="diff-options-menu pi-chat-model-menu">
             <Menu.Group>
@@ -534,7 +534,7 @@ function PiChatChoiceMenu({
             </Menu.Group>
           </Menu.Popup>
         </Menu.Positioner>
-      </Menu.Portal>
+      </HostPortal>
     </Menu.Root>
   )
 }

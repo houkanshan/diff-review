@@ -228,7 +228,7 @@ function measure(
 ): PinnedLayout | null {
   const scrollerRect = scroller.getBoundingClientRect()
   const hostRect = host.getBoundingClientRect()
-  for (const node of scroller.querySelectorAll<HTMLElement>('diffs-container')) {
+  for (const node of scroller.querySelectorAll<HTMLElement>('diff-review-diffs')) {
     const rect = node.getBoundingClientRect()
     if (rect.bottom <= scrollerRect.top || rect.top >= scrollerRect.bottom) continue
     // Only the file crossing the top edge pins scopes.

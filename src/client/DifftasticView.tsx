@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { useQuery } from '@tanstack/react-query'
 import type { FileDiffMetadata } from '@pierre/diffs'
 import { Checkbox } from '@base-ui/react/checkbox'
@@ -265,7 +266,7 @@ function DifftasticFiles({
         )),
       ])}
     </div>
-    <Tooltip.Portal>
+    <HostPortal portal={Tooltip.Portal}>
       <Tooltip.Positioner
         className="tooltip-positioner"
         side="right"
@@ -277,7 +278,7 @@ function DifftasticFiles({
           Switch to line diff to add an annotation
         </Tooltip.Popup>
       </Tooltip.Positioner>
-    </Tooltip.Portal>
+    </HostPortal>
     </Tooltip.Root>
     </AnnotationHoverContext.Provider>
   )

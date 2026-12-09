@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
 import { Pencil } from 'lucide-react'
@@ -67,7 +68,7 @@ export function PullRequestLabels({
             <Pencil size={16} />
           </Popover.Trigger>
         </div>
-        <Popover.Portal>
+        <HostPortal portal={Popover.Portal}>
           <Popover.Positioner sideOffset={8} align="end" className="popup-positioner">
             <Popover.Popup className="pr-label-popover">
               <Popover.Title>Change labels</Popover.Title>
@@ -107,7 +108,7 @@ export function PullRequestLabels({
               <p className="pr-label-hint">Changes apply immediately.</p>
             </Popover.Popup>
           </Popover.Positioner>
-        </Popover.Portal>
+        </HostPortal>
       </Popover.Root>
       {labels.length === 0
         ? <p className="pr-sidebar-empty">No labels</p>

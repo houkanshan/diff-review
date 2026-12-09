@@ -32,12 +32,13 @@ export function hasCopyableSelection(input: {
   return (input.shadowSelections ?? []).some((selection) => isNonCollapsedSelection(selection))
 }
 
-export function hasDocumentSelection(): boolean {
+export function hasDocumentSelection(root: Document | ShadowRoot = document): boolean {
   const windowSelection = window.getSelection()
-  const shadowRoots = collectOpenShadowRoots(document)
+  const shadowRoots = collectOpenShadowRoots(root)
+  if (root instanceof ShadowRoot) shadowRoots.unshift(root)
   return hasCopyableSelection({
     windowSelection,
-    inputSelection: inputSelectionOf(document.activeElement),
+    inputSelection: inputSelectionOf(root.activeElement),
     shadowSelections: shadowRoots.map(shadowSelectionOf),
     composedCollapsed: composedCollapsedOf(windowSelection, shadowRoots),
   })

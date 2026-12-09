@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { Tooltip } from '@base-ui/react/tooltip'
 import type { ReactElement, ReactNode } from 'react'
 
@@ -17,14 +18,14 @@ export function ShortcutTooltip({
   return (
     <Tooltip.Root>
       <Tooltip.Trigger render={children} />
-      <Tooltip.Portal>
+      <HostPortal portal={Tooltip.Portal}>
         <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
           <Tooltip.Popup className="tooltip-popup tooltip-popup-with-kbd">
             <span>{label}</span>
             <Kbd>{shortcut}</Kbd>
           </Tooltip.Popup>
         </Tooltip.Positioner>
-      </Tooltip.Portal>
+      </HostPortal>
     </Tooltip.Root>
   )
 }

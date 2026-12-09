@@ -81,7 +81,7 @@ function relativeBottom(element: HTMLElement, scrollerTop: number): number {
 }
 
 function pierreFileNode(scroller: HTMLElement, filePath: string): HTMLElement | null {
-  return [...scroller.querySelectorAll<HTMLElement>('diffs-container')].find((node) => {
+  return [...scroller.querySelectorAll<HTMLElement>('diff-review-diffs')].find((node) => {
     const id = node.querySelector('[data-file-id]')?.getAttribute('data-file-id')
       ?? node.getAttribute('data-file-id')
     return id === filePath

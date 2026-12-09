@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { Pencil as OpenInEditorIcon } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -102,7 +103,7 @@ export function OpenInEditorButton({
           hide()
           return
         }
-        syncPosition(hoveredDiffLineAtClientPoint(pointer.x, pointer.y))
+        syncPosition(hoveredDiffLineAtClientPoint(pointer.x, pointer.y, stage.getRootNode() as Document | ShadowRoot))
       })
     }
 
@@ -170,11 +171,11 @@ export function OpenInEditorButton({
           </button>
         }
       />
-      <Tooltip.Portal>
+      <HostPortal portal={Tooltip.Portal}>
         <Tooltip.Positioner className="tooltip-positioner" side="left" sideOffset={6}>
           <Tooltip.Popup className="tooltip-popup">{label}</Tooltip.Popup>
         </Tooltip.Positioner>
-      </Tooltip.Portal>
+      </HostPortal>
     </Tooltip.Root>
   )
 }

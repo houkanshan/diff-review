@@ -1,0 +1,67 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import { browserRouter, type AppRouter } from './router'
+
+/**
+ * What the client may touch outside its own subtree. A standalone page owns the document; a host
+ * page lends a root node (a shadow root) and keeps its title, theme, URL and body to itself.
+ */
+export interface HostEnvironment {
+  embedded: boolean
+  router: AppRouter
+  /** Node that contains the whole client and its popups; `document` when standalone. */
+  root: Document | ShadowRoot
+  /** Element that receives the theme attribute; `document.documentElement` when standalone. */
+  themeElement: HTMLElement
+  /** Width the compact layout breakpoints compare against. */
+  layoutElement: HTMLElement | null
+  /** Where popups render; `undefined` keeps Base UI's default (`document.body`). */
+  portalContainer: HTMLElement | undefined
+  /** Element that owns single-key shortcuts; `undefined` listens on the whole document. */
+  hotkeyTarget: HTMLElement | undefined
+}
+
+export const standaloneEnvironment: HostEnvironment = {
+  embedded: false,
+  router: browserRouter,
+  get root() { return document },
+  get themeElement() { return document.documentElement },
+  layoutElement: null,
+  portalContainer: undefined,
+  hotkeyTarget: undefined,
+}
+
+export const HostEnvironmentContext = createContext<HostEnvironment>(standaloneEnvironment)
+
+export function useHostEnvironment(): HostEnvironment {
+  return useContext(HostEnvironmentContext)
+}
+
+export function usePortalContainer(): HTMLElement | undefined {
+  return useContext(HostEnvironmentContext).portalContainer
+}
+
+/** Matches `@media (max-width: …)` against the host-provided container when embedded. */
+export function useMaxWidth(maxWidth: number): boolean {
+  const { layoutElement } = useHostEnvironment()
+  const query = `(max-width: ${maxWidth}px)`
+  const [matches, setMatches] = useState(() => (
+    layoutElement != null
+      ? layoutElement.getBoundingClientRect().width <= maxWidth
+      : typeof window !== 'undefined' && window.matchMedia(query).matches
+  ))
+  useEffect(() => {
+    if (layoutElement != null) {
+      const update = () => setMatches(layoutElement.getBoundingClientRect().width <= maxWidth)
+      update()
+      const observer = new ResizeObserver(update)
+      observer.observe(layoutElement)
+      return () => observer.disconnect()
+    }
+    const media = window.matchMedia(query)
+    const update = () => setMatches(media.matches)
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [layoutElement, maxWidth, query])
+  return matches
+}

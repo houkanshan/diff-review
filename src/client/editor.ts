@@ -48,8 +48,12 @@ export function difftasticOpenLineNumber(
   return newLine ?? oldLine
 }
 
-export function hoveredDiffLineAtClientPoint(x: number, y: number): HoveredDiffLine | null {
-  for (const top of document.elementsFromPoint(x, y)) {
+export function hoveredDiffLineAtClientPoint(
+  x: number,
+  y: number,
+  root: Document | ShadowRoot = document,
+): HoveredDiffLine | null {
+  for (const top of root.elementsFromPoint(x, y)) {
     if (!(top instanceof HTMLElement)) continue
     if (top.classList.contains('open-in-editor-button')) continue
     let node: Element = top

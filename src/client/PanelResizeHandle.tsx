@@ -25,6 +25,11 @@ export function storePanelVisible(side: 'left' | 'right', visible: boolean): voi
   writeStoredValue(`diff-review-${side}-panel-visible`, visible ? null : '0')
 }
 
+// A hosted client marks its own root, not the host page's body.
+function resizingScope(handle: HTMLElement): HTMLElement {
+  return handle.closest<HTMLElement>('.diff-review-host-root') ?? handle.ownerDocument.body
+}
+
 export function PanelResizeHandle({
   label,
   side,
@@ -68,7 +73,8 @@ export function PanelResizeHandle({
         event.stopPropagation()
         stopDrag.current?.()
         dragStart.current = { x: event.clientX, size: latest.current.size }
-        document.body.classList.add('resizing-panels')
+        const resizeScope = resizingScope(event.currentTarget)
+        resizeScope.classList.add('resizing-panels')
         const onMove = (move: PointerEvent) => {
           if (dragStart.current == null) return
           if (move.buttons === 0) {
@@ -83,7 +89,7 @@ export function PanelResizeHandle({
         const onUp = () => {
           dragStart.current = null
           stopDrag.current = null
-          document.body.classList.remove('resizing-panels')
+          resizeScope.classList.remove('resizing-panels')
           window.removeEventListener('pointermove', onMove)
           window.removeEventListener('pointerup', onUp)
           window.removeEventListener('pointercancel', onUp)

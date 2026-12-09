@@ -1,4 +1,5 @@
 import { readStoredValue, writeStoredValue } from './browserStorage'
+import { forgetHostCredential, hostApiOrigin, hostCredential, isEmbeddedHost } from './hostCredential'
 
 export const AUTH_REQUIRED = 'diff-review:auth-required'
 export const CREDENTIAL_STORAGE_KEY = 'diff-review-browser-credential:v1'
@@ -42,6 +43,8 @@ function credential(): BrowserCredential | null {
 }
 
 export function isCredentialPersistent(): boolean {
+  // A host-supplied credential lives only in this page and is never shared through storage.
+  if (isEmbeddedHost()) return false
   return credential() !== null && persistent
 }
 
@@ -55,14 +58,18 @@ export function requireAuthentication(): void {
   window.dispatchEvent(new Event(AUTH_REQUIRED))
 }
 
-/** Credentials never leave this origin or travel in cookies, URLs, or redirects. */
+/**
+ * Credentials never travel in cookies, URLs, or redirects. They go only to the daemon origin:
+ * this page's origin when standalone, or the origin configured by an embedding host.
+ */
 export async function authenticatedFetch(pathname: string, init?: RequestInit): Promise<Response> {
   if (!pathname.startsWith('/api/') || /[\\\s\u0000-\u001f\u007f]/.test(pathname) || pathname.includes('#')) {
     throw new Error('Authenticated requests require a local /api/ path')
   }
-  const origin = window.location.origin
+  const origin = hostApiOrigin() ?? window.location.origin
   const parsed = new URL(pathname, origin)
   if (parsed.origin !== origin || !parsed.pathname.startsWith('/api/')) throw new Error('Authenticated requests require a local /api/ path')
+  if (isEmbeddedHost()) return hostFetch(parsed.href, init)
   for (let attempt = 0; ; attempt++) {
     const headers = new Headers(init?.headers)
     headers.delete('Authorization')
@@ -80,6 +87,25 @@ export async function authenticatedFetch(pathname: string, init?: RequestInit): 
     } else {
       requireAuthentication()
     }
+    return response
+  }
+}
+
+async function hostFetch(href: string, init?: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const active = await hostCredential(attempt > 0)
+    const headers = new Headers(init?.headers)
+    headers.delete('Authorization')
+    if (active) headers.set('Authorization', `Bearer ${active.credential}`)
+    const response = await fetch(href, { ...init, headers, credentials: 'omit', redirect: 'error', mode: 'cors' })
+    if (response.status !== 401) return response
+    forgetHostCredential(active?.credential)
+    // Re-mint once for reads; mutations are never replayed automatically.
+    if (attempt === 0 && ['GET', 'HEAD'].includes((init?.method ?? 'GET').toUpperCase())) {
+      await response.body?.cancel().catch(() => {})
+      continue
+    }
+    window.dispatchEvent(new Event(AUTH_REQUIRED))
     return response
   }
 }

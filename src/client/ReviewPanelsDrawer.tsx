@@ -1,25 +1,16 @@
+import { HostPortal } from './HostPortal'
 import { Drawer } from '@base-ui/react/drawer'
 import { PanelLeft as PanelsIcon, X as CloseIcon } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useMaxWidth } from './hostEnvironment'
 
 /** Keep in sync with `@media (max-width: 940px)` in styles.css. */
 export const COMPACT_REVIEW_MAX_WIDTH = 940
-const COMPACT_REVIEW_MEDIA = `(max-width: ${COMPACT_REVIEW_MAX_WIDTH}px)`
 
 export type CompactLeftSurface = 'none' | 'prs' | 'review'
 
 export function useCompactReviewLayout() {
-  const [compact, setCompact] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(COMPACT_REVIEW_MEDIA).matches,
-  )
-  useEffect(() => {
-    const media = window.matchMedia(COMPACT_REVIEW_MEDIA)
-    const update = () => setCompact(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [])
-  return compact
+  return useMaxWidth(COMPACT_REVIEW_MAX_WIDTH)
 }
 
 export function ReviewPanelsDrawer({
@@ -47,7 +38,7 @@ export function ReviewPanelsDrawer({
       >
         <PanelsIcon />
       </Drawer.Trigger>
-      <Drawer.Portal>
+      <HostPortal portal={Drawer.Portal}>
         <Drawer.Backdrop className="workspace-drawer-backdrop" />
         <Drawer.Viewport className="workspace-drawer-viewport">
           <Drawer.Popup className="workspace-drawer-popup">
@@ -82,7 +73,7 @@ export function ReviewPanelsDrawer({
             </Drawer.Content>
           </Drawer.Popup>
         </Drawer.Viewport>
-      </Drawer.Portal>
+      </HostPortal>
     </Drawer.Root>
   )
 }
@@ -102,7 +93,7 @@ export function PullRequestListDrawer({
       onOpenChange={onOpenChange}
       swipeDirection="left"
     >
-      <Drawer.Portal>
+      <HostPortal portal={Drawer.Portal}>
         <Drawer.Backdrop className="workspace-drawer-backdrop" />
         <Drawer.Viewport className="workspace-drawer-viewport">
           <Drawer.Popup className="workspace-drawer-popup">
@@ -117,7 +108,7 @@ export function PullRequestListDrawer({
             </Drawer.Content>
           </Drawer.Popup>
         </Drawer.Viewport>
-      </Drawer.Portal>
+      </HostPortal>
     </Drawer.Root>
   )
 }

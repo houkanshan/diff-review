@@ -1,3 +1,4 @@
+import { HostPortal } from './HostPortal'
 import { Toast } from '@base-ui/react/toast'
 import type { ReactNode } from 'react'
 
@@ -15,11 +16,11 @@ export function ToastHost({ children }: { children: ReactNode }) {
   return (
     <Toast.Provider toastManager={toastManager}>
       {children}
-      <Toast.Portal>
+      <HostPortal portal={Toast.Portal}>
         <Toast.Viewport className="toast-viewport">
           <ToastList />
         </Toast.Viewport>
-      </Toast.Portal>
+      </HostPortal>
     </Toast.Provider>
   )
 }

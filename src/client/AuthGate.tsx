@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AUTH_REQUIRED, CREDENTIAL_STORAGE_KEY, authStatus, isCredentialPersistent, login } from './auth'
 import { setEmbedOrigins } from './embedBridge'
+import { isEmbeddedHost } from './hostCredential'
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking')
@@ -24,7 +25,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       void authStatus().then((status) => {
         if (!active || request !== authGeneration.current) return
         setEmbedOrigins(status.embedOrigins, status.allowAnyEmbedOrigin)
-        setMemoryOnly(status.required && status.authenticated && !isCredentialPersistent())
+        setMemoryOnly(!isEmbeddedHost() && status.required && status.authenticated && !isCredentialPersistent())
         setAuthState(status.authenticated ? 'authenticated' : 'unauthenticated')
         if (status.authenticated) { setToken(''); setError('') }
         else queryClient.clear()
@@ -51,6 +52,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
     {children}
   </>
   if (authState === 'checking') return <div className="auth-backdrop"><p role="status">Connecting…</p></div>
+  // The host page owns authentication; the daemon token never enters this client.
+  if (isEmbeddedHost()) return <div className="auth-backdrop">
+    <div className="auth-modal" role="alert">
+      <h2>Diff Review is unavailable</h2>
+      <p>{error && error !== 'Your session expired. Sign in again.' ? error : 'The host could not authorize this review. Check that Diff Review is running with the same token.'}</p>
+      <button type="button" onClick={() => window.location.reload()}>Reload</button>
+    </div>
+  </div>
   return <div className="auth-backdrop">
     <form className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title" onSubmit={(event) => {
       event.preventDefault()

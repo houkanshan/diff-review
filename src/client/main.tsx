@@ -7,6 +7,7 @@ import App from './App'
 import { AuthGate } from './AuthGate'
 import { installEmbedBridge } from './embedBridge'
 import { ToastHost } from './Toasts'
+import 'streamdown/styles.css'
 import './styles.css'
 
 installEmbedBridge()

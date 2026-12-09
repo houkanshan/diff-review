@@ -3075,7 +3075,7 @@ body.resizing-panels * {
   background: var(--diffs-bg-deletion-emphasis);
 }
 
-.diff-view diffs-container {
+.diff-view diff-review-diffs {
   border-bottom: 1px solid var(--border-soft);
 }
 

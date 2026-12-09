@@ -15,3 +15,78 @@ index 245dd0d6d600f04b8d21d83cfe546883f552075b..2d9a305b60f96ed22152362bf11ecb8d
  		for (let index = 0; index < previousItems.length; index++) {
  			const removedItem = previousItems[index];
  			if (removedItem == null || !removedItems.has(removedItem)) continue;
+diff --git a/dist/components/File.js b/dist/components/File.js
+index a52c43a688f585d567e38d093361af66590e3293..ea6f6a705d490719e2c71be25098cfc6d23a6c2d 100644
+--- a/dist/components/File.js
++++ b/dist/components/File.js
+@@ -1107,7 +1107,7 @@ var File = class {
+ 	}
+ 	getOrCreateFileContainerNode(fileContainer, parentNode) {
+ 		const { fileContainer: previousContainer } = this;
+-		const nextContainer = fileContainer ?? previousContainer ?? document.createElement("diffs-container");
++		const nextContainer = fileContainer ?? previousContainer ?? document.createElement("diff-review-diffs");
+ 		const containerChanged = previousContainer !== nextContainer;
+ 		if (previousContainer != null && containerChanged) this.editor?.__captureFocusForDOMReplacement();
+ 		if (containerChanged) this.emitPostRender(true);
+diff --git a/dist/components/FileDiff.js b/dist/components/FileDiff.js
+index 8922e6854bc847e080b957b8a7f90f34b00f9db6..62a146b2652a0c9f7cbb13d394b95c5ee13a8672 100644
+--- a/dist/components/FileDiff.js
++++ b/dist/components/FileDiff.js
+@@ -1304,7 +1304,7 @@ var FileDiff = class {
+ 	}
+ 	getOrCreateFileContainer(fileContainer, parentNode) {
+ 		const { fileContainer: previousContainer } = this;
+-		const nextContainer = fileContainer ?? previousContainer ?? document.createElement("diffs-container");
++		const nextContainer = fileContainer ?? previousContainer ?? document.createElement("diff-review-diffs");
+ 		const containerChanged = previousContainer !== nextContainer;
+ 		if (previousContainer != null && containerChanged) this.editor?.__captureFocusForDOMReplacement();
+ 		if (containerChanged) this.emitPostRender(true);
+diff --git a/dist/components/FileStream.js b/dist/components/FileStream.js
+index fe6d6d7ed1a62d699af7fee208cfae7e7cfca44e..5806fdf19fa354832d768a05d6b5a57cace41d51 100644
+--- a/dist/components/FileStream.js
++++ b/dist/components/FileStream.js
+@@ -231,7 +231,7 @@ var FileStream = class {
+ 			this.themeCSSStyle = void 0;
+ 			this.appliedThemeCSS = void 0;
+ 		}
+-		this.fileContainer = fileContainer ?? document.createElement("diffs-container");
++		this.fileContainer = fileContainer ?? document.createElement("diff-review-diffs");
+ 		return this.fileContainer;
+ 	}
+ 	applyThemeState(container, themeStyles, themeType, baseThemeType) {
+diff --git a/dist/components/web-components.js b/dist/components/web-components.js
+index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ebdd46498df0ea1c22f35630a8606d6ac74b6784 100644
+--- a/dist/components/web-components.js
++++ b/dist/components/web-components.js
+@@ -2,7 +2,7 @@ import { DIFFS_TAG_NAME } from "../constants.js";
+ import style_default from "../style.js";
+ import { getMeasuredScrollbarGutter } from "../utils/scrollbarGutter.js";
+ //#region src/components/web-components.ts
+-if (typeof HTMLElement !== "undefined" && customElements.get("diffs-container") == null) {
++if (typeof HTMLElement !== "undefined" && customElements.get("diff-review-diffs") == null) {
+ 	let sheet;
+ 	class FileDiffContainer extends HTMLElement {
+ 		constructor() {
+diff --git a/dist/constants.d.ts b/dist/constants.d.ts
+index 17757c97a794cfdab683038727c53b717bdfcaac..0c08d19f57e694416c7503d6b4ecc425414dccd5 100644
+--- a/dist/constants.d.ts
++++ b/dist/constants.d.ts
+@@ -1,6 +1,6 @@
+ import { CodeViewLayout, HighlighterTypes, HunkExpansionRegion, RenderRange, SmoothScrollSettings, ThemesType, VirtualFileMetrics } from "./types.js";
+ //#region src/constants.d.ts
+-declare const DIFFS_TAG_NAME: 'diffs-container';
++declare const DIFFS_TAG_NAME: 'diff-review-diffs';
+ declare const DIFFS_DEVELOPMENT_BUILD: boolean;
+ declare const COMMIT_METADATA_SPLIT: RegExp;
+ declare const GIT_DIFF_FILE_BREAK_REGEX: RegExp;
+diff --git a/dist/constants.js b/dist/constants.js
+index 4d5890d2f1f38d8ba4364be6b330ee8dc1277153..a294ef97f3b73710617bb41d9a49db1494382c16 100644
+--- a/dist/constants.js
++++ b/dist/constants.js
+@@ -1,5 +1,5 @@
+ //#region src/constants.ts
+-const DIFFS_TAG_NAME = "diffs-container";
++const DIFFS_TAG_NAME = "diff-review-diffs";
+ const DIFFS_DEVELOPMENT_BUILD = (() => {
+ 	try {
+ 		return process.env.NODE_ENV === "development";

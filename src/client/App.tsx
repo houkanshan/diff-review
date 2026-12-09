@@ -208,6 +208,9 @@ import { ShortcutTooltip } from './ShortcutTooltip'
 import { writeClipboardText } from './clipboard'
 import { showCopiedToast } from './Toasts'
 import { publishEmbedLocation } from './embedBridge'
+import { type AppRoute } from './router'
+import { useHostEnvironment } from './hostEnvironment'
+import { HostPortal } from './HostPortal'
 import { canAutoRefreshReview } from './sessionRefresh'
 import { hasDocumentSelection } from './documentSelection'
 import { subscribeSessionEvents } from './sessionEvents'
@@ -246,16 +249,6 @@ type DiffOverflow = 'wrap' | 'scroll'
 type PullRequestViewMode = 'overview' | 'diff'
 type ThemePreference = 'system' | 'light' | 'dark'
 type ResolvedTheme = 'light' | 'dark'
-
-type AppRoute =
-  | { kind: 'root' }
-  | { kind: 'session'; sessionId: string }
-  | {
-      kind: 'pull-requests'
-      repositoryPath: string
-      pullRequestNumber: number | null
-      revisionId: string | null
-    }
 
 interface PullRequestWorkspaceContext {
   details: PullRequestDetails
@@ -323,23 +316,20 @@ function pendingReviewComments(session: ReviewSession): SessionAnnotation[] {
 
 export default function App() {
   const theme = useThemePreference()
-  const [route, setRoute] = useState<AppRoute>(() => routeFromLocation())
+  const { router } = useHostEnvironment()
+  const [route, setRoute] = useState<AppRoute>(() => router.initialRoute())
 
   useEffect(() => {
     publishEmbedLocation()
   }, [route])
 
-  useEffect(() => {
-    const onPopState = () => setRoute(routeFromLocation())
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
-  }, [])
+  useEffect(() => router.subscribe(setRoute), [router])
 
   const openSession = useCallback((id: string, replace = false) => {
-    const pathname = `/s/${encodeURIComponent(id)}`
-    window.history[replace ? 'replaceState' : 'pushState'](null, '', pathname)
-    setRoute({ kind: 'session', sessionId: id })
-  }, [])
+    const next: AppRoute = { kind: 'session', sessionId: id }
+    router.navigate(next, replace)
+    setRoute(next)
+  }, [router])
 
   const openPullRequests = useCallback((
     repositoryPath: string,
@@ -347,16 +337,10 @@ export default function App() {
     revisionId: string | null = null,
     replace = false,
   ) => {
-    const query = new URLSearchParams({ repo: repositoryPath })
-    if (pullRequestNumber != null) query.set('pr', String(pullRequestNumber))
-    if (revisionId != null) query.set('revision', revisionId)
-    window.history[replace ? 'replaceState' : 'pushState'](
-      null,
-      '',
-      `/pull-requests?${query}`,
-    )
-    setRoute({ kind: 'pull-requests', repositoryPath, pullRequestNumber, revisionId })
-  }, [])
+    const next: AppRoute = { kind: 'pull-requests', repositoryPath, pullRequestNumber, revisionId }
+    router.navigate(next, replace)
+    setRoute(next)
+  }, [router])
 
   if (route.kind === 'root') {
     return <RootRedirect onOpenSession={openSession} />
@@ -405,6 +389,7 @@ function SessionPage({
   resolvedTheme: ResolvedTheme
   onThemeChange(theme: ThemePreference): void
 }) {
+  const { router } = useHostEnvironment()
   const [session, setSession] = useState<ReviewSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -434,7 +419,7 @@ function SessionPage({
 
   if (loading && session == null) return <LoadingScreen />
   if (error != null && session == null) {
-    return <ErrorScreen message={error} onBack={() => window.history.back()} />
+    return <ErrorScreen message={error} onBack={() => router.back()} />
   }
   if (session == null) return null
 
@@ -1245,6 +1230,7 @@ function ReviewWorkspace({
   const previousSessionIdRef = useRef(session.id)
   const automaticNavigationRef = useRef(false)
   const overviewScrollRef = useRef<HTMLElement>(null)
+  const host = useHostEnvironment()
   const diffWorkspaceRef = useRef<HTMLDivElement>(null)
   const [diffScroller, setDiffScroller] = useState<HTMLElement | null>(null)
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
@@ -1573,7 +1559,7 @@ function ReviewWorkspace({
     const root = diffWorkspaceRef.current
     if (root == null) return
     const hovered = hoveredAnnotationRef.current
-    for (const node of root.querySelectorAll<HTMLElement>('diffs-container')) {
+    for (const node of root.querySelectorAll<HTMLElement>('diff-review-diffs')) {
       const fileId = node.querySelector('[data-file-id]')?.getAttribute('data-file-id')
       if (fileId == null) continue
       const context = { item: { id: fileId } }
@@ -1631,9 +1617,9 @@ function ReviewWorkspace({
     setFileCollapsed(filePath, viewed)
     onSessionChange(updated)
     const afterCollapseLayout = () => {
-      if (viewed) revealFileHeaderInViewport(filePath)
+      if (viewed) revealFileHeaderInViewport(diffWorkspaceRef.current, filePath)
       const pointer = lastPointerRef.current
-      const next = pointer != null ? fileIdAtClientPoint(pointer.x, pointer.y) : null
+      const next = pointer != null ? fileIdAtClientPoint(host.root, pointer.x, pointer.y) : null
       if (next != null) {
         setActiveFilePath((current) => current === next ? current : next)
       }
@@ -1773,13 +1759,13 @@ function ReviewWorkspace({
   const codeViewActive = renderer !== 'difftastic' && !narrativeMode && items.length > 0
   useHotkey('Mod+F', () => {
     viewerRef.current?.openSearch({ scope: 'all' })
-  }, { enabled: codeViewActive })
+  }, { enabled: codeViewActive, target: host.hotkeyTarget })
 
   useHotkey('V', () => {
     const pointer = lastPointerRef.current
     // Hit-test now, like files. Hover state goes stale on scroll, collapse, and blur.
     const annotationId = pointer != null
-      ? annotationIdAtClientPoint(pointer.x, pointer.y)
+      ? annotationIdAtClientPoint(host.root, pointer.x, pointer.y)
       : null
     if (annotationId != null) {
       const annotation = activeAnnotationById(annotationsRef.current, annotationId)
@@ -1793,7 +1779,7 @@ function ReviewWorkspace({
 
     const viewer = viewerRef.current?.getInstance()
     const filePath =
-      (pointer != null ? fileIdAtClientPoint(pointer.x, pointer.y) : null)
+      (pointer != null ? fileIdAtClientPoint(host.root, pointer.x, pointer.y) : null)
       ?? store.get(activeFilePathAtom)
       ?? (viewer != null ? fileIdAtCodeViewScroll(viewer, items, viewer.getScrollTop()) : null)
       ?? items.at(0)?.id
@@ -1804,6 +1790,7 @@ function ReviewWorkspace({
     })
   }, {
     enabled: pullRequest == null || pullRequestView === 'diff',
+    target: host.hotkeyTarget,
     ignoreInputs: true,
     requireReset: true,
     meta: {
@@ -1982,13 +1969,15 @@ function ReviewWorkspace({
         !event.shiftKey &&
         event.key.toLowerCase() === 'c'
       if (!isCommandC) return
-      if (!hasHumanComments || hasDocumentSelection()) return
+      if (!hasHumanComments || hasDocumentSelection(host.root)) return
       event.preventDefault()
       void copyHumanComments()
     }
-    document.addEventListener('keydown', onCopy)
-    return () => document.removeEventListener('keydown', onCopy)
-  }, [copyHumanComments, hasHumanComments])
+    // A hosted client owns ⌘C only for key events from its own tree; the host keeps its own copy.
+    const target: HTMLElement | Document = host.hotkeyTarget ?? document
+    target.addEventListener('keydown', onCopy as EventListener)
+    return () => target.removeEventListener('keydown', onCopy as EventListener)
+  }, [copyHumanComments, hasHumanComments, host])
 
   const switchPullRequestView = useCallback((next: PullRequestViewMode) => {
     if (next === pullRequestView) return
@@ -2272,11 +2261,11 @@ function ReviewWorkspace({
                     </Toggle>
                   }
                 />
-                <Tooltip.Portal>
+                <HostPortal portal={Tooltip.Portal}>
                   <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
                     <Tooltip.Popup className="tooltip-popup">Stacked layout</Tooltip.Popup>
                   </Tooltip.Positioner>
-                </Tooltip.Portal>
+                </HostPortal>
               </Tooltip.Root>
               <Tooltip.Root>
                 <Tooltip.Trigger
@@ -2286,11 +2275,11 @@ function ReviewWorkspace({
                     </Toggle>
                   }
                 />
-                <Tooltip.Portal>
+                <HostPortal portal={Tooltip.Portal}>
                   <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
                     <Tooltip.Popup className="tooltip-popup">Split layout</Tooltip.Popup>
                   </Tooltip.Positioner>
-                </Tooltip.Portal>
+                </HostPortal>
               </Tooltip.Root>
             </ToggleGroup>
             <RendererSwitch
@@ -2578,11 +2567,11 @@ function ReviewPanelToggle({
   return (
     <Tooltip.Root>
       <Tooltip.Trigger render={trigger} />
-      <Tooltip.Portal>
+      <HostPortal portal={Tooltip.Portal}>
         <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
           <Tooltip.Popup className="tooltip-popup">{label}</Tooltip.Popup>
         </Tooltip.Positioner>
-      </Tooltip.Portal>
+      </HostPortal>
     </Tooltip.Root>
   )
 }
@@ -2642,11 +2631,11 @@ function SectionFoldButton({
           </button>
         }
       />
-      <Tooltip.Portal>
+      <HostPortal portal={Tooltip.Portal}>
         <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
           <Tooltip.Popup className="tooltip-popup">{label}</Tooltip.Popup>
         </Tooltip.Positioner>
-      </Tooltip.Portal>
+      </HostPortal>
     </Tooltip.Root>
   )
 }
@@ -2877,11 +2866,11 @@ function RendererSwitch({
             </Toggle>
           }
         />
-        <Tooltip.Portal>
+        <HostPortal portal={Tooltip.Portal}>
           <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
             <Tooltip.Popup className="tooltip-popup">Line diff</Tooltip.Popup>
           </Tooltip.Positioner>
-        </Tooltip.Portal>
+        </HostPortal>
       </Tooltip.Root>
       <Tooltip.Root>
         <Tooltip.Trigger
@@ -2891,13 +2880,13 @@ function RendererSwitch({
             </Toggle>
           }
         />
-        <Tooltip.Portal>
+        <HostPortal portal={Tooltip.Portal}>
           <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
             <Tooltip.Popup className="tooltip-popup">
               Structural diff powered by difftastic. Easier to read, but fewer features.
             </Tooltip.Popup>
           </Tooltip.Positioner>
-        </Tooltip.Portal>
+        </HostPortal>
       </Tooltip.Root>
     </ToggleGroup>
   )
@@ -2931,7 +2920,7 @@ function DiffOptionsMenu({
         <span>Settings</span>
         <ChevronIcon />
       </Menu.Trigger>
-      <Menu.Portal>
+      <HostPortal portal={Menu.Portal}>
         <Menu.Positioner className="popup-positioner" sideOffset={8} align="end">
           <Menu.Popup className="diff-options-menu">
             <Menu.Group>
@@ -2962,7 +2951,7 @@ function DiffOptionsMenu({
             <ThemeOptions value={theme} onChange={onThemeChange} />
           </Menu.Popup>
         </Menu.Positioner>
-      </Menu.Portal>
+      </HostPortal>
     </Menu.Root>
   )
 }
@@ -3236,7 +3225,7 @@ function RevisionPicker({
         <code>{selected?.headOid.slice(0, 8) ?? 'revision'}</code>
         <ChevronIcon />
       </Popover.Trigger>
-      <Popover.Portal>
+      <HostPortal portal={Popover.Portal}>
         <Popover.Positioner className="popup-positioner" sideOffset={8} align="start">
           <Popover.Popup className="revision-menu">
             <Popover.Title className="menu-kicker">Pull request revisions</Popover.Title>
@@ -3258,7 +3247,7 @@ function RevisionPicker({
             })}
           </Popover.Popup>
         </Popover.Positioner>
-      </Popover.Portal>
+      </HostPortal>
     </Popover.Root>
   )
 }
@@ -3409,7 +3398,7 @@ function PullRequestViewHeader({
               <MergeIcon />
               {mergeBusy ? 'Merging…' : 'Squash & merge'}
             </Popover.Trigger>
-            <Popover.Portal>
+            <HostPortal portal={Popover.Portal}>
               <Popover.Positioner className="popup-positioner" sideOffset={8} align="end">
                 <Popover.Popup className="submit-review-popover squash-merge-popover">
                   <Popover.Title>Squash and merge #{details.number}?</Popover.Title>
@@ -3437,7 +3426,7 @@ function PullRequestViewHeader({
                   </footer>
                 </Popover.Popup>
               </Popover.Positioner>
-            </Popover.Portal>
+            </HostPortal>
           </Popover.Root>
         )}
         {details.state === 'MERGED' && (
@@ -3494,7 +3483,7 @@ function SubmitReviewPopover({
           {comments.length}
         </span>
       </Popover.Trigger>
-      <Popover.Portal>
+      <HostPortal portal={Popover.Portal}>
         <Popover.Positioner className="popup-positioner" sideOffset={8} align="end">
           <Popover.Popup className="submit-review-popover">
             <Popover.Title>Submit review</Popover.Title>
@@ -3572,7 +3561,7 @@ function SubmitReviewPopover({
             </footer>
           </Popover.Popup>
         </Popover.Positioner>
-      </Popover.Portal>
+      </HostPortal>
     </Popover.Root>
   )
 }
@@ -4790,7 +4779,7 @@ function RepositoryPicker({
         <span>{repositoryName}</span>
         <ChevronIcon />
       </Menu.Trigger>
-      <Menu.Portal>
+      <HostPortal portal={Menu.Portal}>
         <Menu.Positioner className="popup-positioner" sideOffset={8} align="start">
           <Menu.Popup className="repository-menu">
             <Menu.Group>
@@ -4815,7 +4804,7 @@ function RepositoryPicker({
             </Menu.Group>
           </Menu.Popup>
         </Menu.Positioner>
-      </Menu.Portal>
+      </HostPortal>
     </Menu.Root>
   )
 }
@@ -4952,7 +4941,7 @@ function ReviewSourcePicker({
         {triggerValue != null && <code>{triggerValue}</code>}
         <ChevronIcon />
       </Popover.Trigger>
-      <Popover.Portal>
+      <HostPortal portal={Popover.Portal}>
         <Popover.Positioner className="popup-positioner" sideOffset={8} align="start">
           <Popover.Popup className="target-menu">
             <Popover.Title className="menu-kicker">{repositoryName}</Popover.Title>
@@ -5019,7 +5008,7 @@ function ReviewSourcePicker({
             {error != null && <div className="menu-error">{error}</div>}
           </Popover.Popup>
         </Popover.Positioner>
-      </Popover.Portal>
+      </HostPortal>
     </Popover.Root>
   )
 }
@@ -5113,7 +5102,7 @@ function CommitPicker({
         <code>{selectionLabel}</code>
         <ChevronIcon />
       </Popover.Trigger>
-      <Popover.Portal>
+      <HostPortal portal={Popover.Portal}>
         <Popover.Positioner className="popup-positioner" sideOffset={8} align="start">
           <Popover.Popup className={`commit-menu ${busy ? 'busy' : ''}`} aria-busy={busy}>
             <div className="commit-menu-header">
@@ -5175,7 +5164,7 @@ function CommitPicker({
             </div>
           </Popover.Popup>
         </Popover.Positioner>
-      </Popover.Portal>
+      </HostPortal>
     </Popover.Root>
   )
 }
@@ -5665,7 +5654,7 @@ function SessionHistoryMenu({
       <Popover.Trigger className="session-history-trigger" aria-label="Session history">
         <HistoryIcon />
       </Popover.Trigger>
-      <Popover.Portal>
+      <HostPortal portal={Popover.Portal}>
         <Popover.Positioner className="popup-positioner" sideOffset={6} align="start">
           <Popover.Popup className="revision-menu session-history-menu">
             <Popover.Title className="menu-kicker">Repository history</Popover.Title>
@@ -5709,7 +5698,7 @@ function SessionHistoryMenu({
             })}
           </Popover.Popup>
         </Popover.Positioner>
-      </Popover.Portal>
+      </HostPortal>
     </Popover.Root>
   )
 }
@@ -6437,11 +6426,11 @@ function AnnotationIconButton({
   return (
     <Tooltip.Root>
       <Tooltip.Trigger render={trigger} />
-      <Tooltip.Portal>
+      <HostPortal portal={Tooltip.Portal}>
         <Tooltip.Positioner className="tooltip-positioner" sideOffset={6}>
           <Tooltip.Popup className="tooltip-popup">{label}</Tooltip.Popup>
         </Tooltip.Positioner>
-      </Tooltip.Portal>
+      </HostPortal>
     </Tooltip.Root>
   )
 }
@@ -6855,35 +6844,6 @@ function EmptyDiff({
 }
 
 
-function routeFromLocation(): AppRoute {
-  // `/sessions/<id>` is accepted as an alias of the canonical `/s/<id>` path.
-  const sessionMatch = /^\/(s|sessions)\/([^/]+)\/?$/.exec(window.location.pathname)
-  if (sessionMatch != null) {
-    try {
-      return { kind: 'session', sessionId: decodeURIComponent(sessionMatch[2] ?? '') }
-    } catch {
-      return { kind: 'root' }
-    }
-  }
-  if (window.location.pathname === '/pull-requests') {
-    const query = new URLSearchParams(window.location.search)
-    const repositoryPath = query.get('repo')
-    if (repositoryPath != null) {
-      const rawNumber = query.get('pr')
-      const parsedNumber = rawNumber == null ? null : Number(rawNumber)
-      return {
-        kind: 'pull-requests',
-        repositoryPath,
-        pullRequestNumber:
-          parsedNumber != null && Number.isInteger(parsedNumber) && parsedNumber > 0
-            ? parsedNumber
-            : null,
-        revisionId: query.get('revision'),
-      }
-    }
-  }
-  return { kind: 'root' }
-}
 
 function lineLabel(annotation: SessionAnnotation): string {
   const prefix = annotation.side === 'new' ? '+' : '−'
@@ -7030,8 +6990,8 @@ function fileIdFromEvent(event: MouseEvent): string | null {
   return fileIdFromComposedPath(event.composedPath())
 }
 
-function fileIdAtClientPoint(x: number, y: number): string | null {
-  for (const node of document.elementsFromPoint(x, y)) {
+function fileIdAtClientPoint(root: Document | ShadowRoot, x: number, y: number): string | null {
+  for (const node of root.elementsFromPoint(x, y)) {
     const path = composedAncestors(node)
     const fileId = fileIdFromComposedPath(path) ?? fileIdFromDiffsContainer(path)
     if (fileId != null) return fileId
@@ -7039,8 +6999,8 @@ function fileIdAtClientPoint(x: number, y: number): string | null {
   return null
 }
 
-function annotationIdAtClientPoint(x: number, y: number): string | null {
-  for (const node of document.elementsFromPoint(x, y)) {
+function annotationIdAtClientPoint(root: Document | ShadowRoot, x: number, y: number): string | null {
+  for (const node of root.elementsFromPoint(x, y)) {
     const path = composedAncestors(node)
     const annotation = path.find(
       (target) => target instanceof HTMLElement && target.dataset.annotationId != null,
@@ -7130,8 +7090,8 @@ function scheduleDifftasticScroll(
   window.requestAnimationFrame(tick)
 }
 
-function revealFileHeaderInViewport(filePath: string): void {
-  const scroller = document.querySelector('.diff-view')
+function revealFileHeaderInViewport(workspace: HTMLElement | null, filePath: string): void {
+  const scroller = workspace?.querySelector('.diff-view')
   if (!(scroller instanceof HTMLElement)) return
   const header = fileHeaderInDiffView(scroller, filePath)
   if (header == null) return
@@ -7149,7 +7109,7 @@ function fileHeaderInDiffView(root: Element, filePath: string): HTMLElement | nu
   }
   const marked = root.querySelector<HTMLElement>(`[data-file-id="${cssEscape(filePath)}"]`)
   if (marked == null) return null
-  return marked.closest<HTMLElement>('[data-diffs-header], header, diffs-container') ?? marked
+  return marked.closest<HTMLElement>('[data-diffs-header], header, diff-review-diffs') ?? marked
 }
 
 function cssEscape(value: string): string {
@@ -7181,7 +7141,10 @@ const FAVICON_HREF: Record<FaviconVariant, string> = {
 }
 
 function useDocumentChrome(title: string, variant: FaviconVariant) {
+  const { embedded } = useHostEnvironment()
   useEffect(() => {
+    // A hosted client never renames the host page or swaps its icon.
+    if (embedded) return
     const previousTitle = document.title
     document.title = title
     const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
@@ -7191,7 +7154,7 @@ function useDocumentChrome(title: string, variant: FaviconVariant) {
       document.title = previousTitle
       if (icon != null && previousHref != null) icon.href = previousHref
     }
-  }, [title, variant])
+  }, [embedded, title, variant])
 }
 
 function compactPath(filePath: string): string {
@@ -7391,11 +7354,12 @@ function useThemePreference(): {
     return () => media.removeEventListener('change', update)
   }, [])
 
+  const { themeElement } = useHostEnvironment()
   useEffect(() => {
-    document.documentElement.dataset.theme = resolved
-    document.documentElement.style.colorScheme = resolved
+    themeElement.dataset.theme = resolved
+    themeElement.style.colorScheme = resolved
     writeStoredValue('diff-review-theme', preference === 'system' ? null : preference)
-  }, [preference, resolved])
+  }, [preference, resolved, themeElement])
 
   return { preference, resolved, setPreference }
 }

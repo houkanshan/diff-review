@@ -5,7 +5,11 @@ const LOCAL_COOKIE = 'diff_review_session'
 const PUBLIC_COOKIE = '__Host-diff_review_session'
 const HTTP_PUBLIC_COOKIE = 'diff_review_http_session'
 const MAX_AGE = 30 * 24 * 60 * 60
+// Host-minted credentials stay in the embedding page's memory; the host re-mints on demand.
+const EMBED_CREDENTIAL_MS = 12 * 60 * 60 * 1000
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const CORS_METHODS = 'GET, HEAD, POST, PUT, PATCH, DELETE'
+const CORS_HEADERS = 'Authorization, Content-Type, Accept'
 
 export function configuredToken(env: NodeJS.ProcessEnv = process.env): string {
   return env.DIFF_REVIEW_TOKEN || env.PI_MONITOR_TOKEN || ''
@@ -55,8 +59,27 @@ export class ApiAuth {
   }
 
   private browserBearerSignature(expires: string, request: IncomingMessage): string {
-    const audience = this.publicRequest(request) ? this.publicOrigin : 'loopback'
+    return this.bearerSignature(expires, this.publicRequest(request) ? this.publicOrigin : 'loopback')
+  }
+
+  private bearerSignature(expires: string, audience: string | null): string {
     return createHmac('sha256', this.token).update(`diff-review:bearer:v1:${audience}:${expires}`).digest('hex')
+  }
+
+  /**
+   * Origins that may read API responses with a bearer credential: the same parents that may frame
+   * the client. Responses never allow ambient credentials, so CORS grants nothing without a bearer,
+   * and tokenless daemons (where every request is authenticated) never enable it.
+   */
+  private corsOrigin(request: IncomingMessage): string | null {
+    const origin = request.headers.origin
+    if (!origin || !this.token) return null
+    let url: URL
+    try { url = new URL(origin) } catch { return null }
+    if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) return null
+    if (this.embedOrigins.includes(origin)) return origin
+    if (this.publicRequest(request)) return null
+    return url.protocol === 'http:' && LOOPBACK.has(url.hostname) ? origin : null
   }
 
   private bearer(request: IncomingMessage): { expiresAt: number | null } | null {
@@ -132,8 +155,25 @@ export class ApiAuth {
     const forwarded = Object.keys(request.headers).some((name) => name === 'forwarded' || name.startsWith('x-forwarded-'))
     if (publicEntry && (!this.token || !this.publicOrigin || request.headers.host !== new URL(this.publicOrigin).host || forwarded)) return deny(403, 'Untrusted public request host or proxy')
     if (!hostAllowed || (forwarded && (!this.token || !this.publicOrigin))) return deny(403, 'Untrusted request host or proxy')
-    if (!pathname.startsWith('/api/')) return false
+    if (!pathname.startsWith('/api/')) {
+      // The client bundle is public code; host pages import the embed entry and its chunks.
+      // Hosts serve their own pinned client bundle; no cross-origin script entry is needed.
+      return false
+    }
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    const corsOrigin = this.corsOrigin(request)
+    if (corsOrigin) {
+      response.setHeader('Access-Control-Allow-Origin', corsOrigin)
+      response.setHeader('Vary', 'Origin')
+      if (request.method === 'OPTIONS' && request.headers['access-control-request-method']) {
+        response.writeHead(204, {
+          'Access-Control-Allow-Methods': CORS_METHODS,
+          'Access-Control-Allow-Headers': CORS_HEADERS,
+          'Access-Control-Max-Age': '600',
+        }).end()
+        return true
+      }
+    }
     const bearer = this.bearer(request)
     const authenticated = !this.token || bearer !== null || (this.cookieExpiresAt(request) ?? 0) > Date.now()
     const method = request.method ?? 'GET'
@@ -174,6 +214,22 @@ export class ApiAuth {
       const cookieName = this.cookieName(request)
       response.setHeader('Set-Cookie', this.cookie(request, `${expires}.${this.signature(expires, cookieName)}`, MAX_AGE))
       return send(200, { ok: true })
+    }
+    if (pathname === '/api/auth/browser-credential' && method === 'POST') {
+      // Only the daemon token may mint; browser credentials cannot extend themselves.
+      if (!this.token || bearer?.expiresAt !== null) return deny(403, 'Minting browser credentials requires the daemon token')
+      let raw = ''
+      for await (const chunk of request) {
+        raw += String(chunk)
+        if (Buffer.byteLength(raw) > 1024) return deny(413, 'Credential request body too large')
+      }
+      let audience: unknown
+      try { audience = (JSON.parse(raw || '{}') as { audience?: unknown }).audience } catch { return deny(400, 'Invalid credential request') }
+      if (audience !== 'loopback' && audience !== 'public') return deny(400, 'Audience must be loopback or public')
+      if (audience === 'public' && !this.publicOrigin) return deny(409, 'Diff Review has no public origin')
+      const expires = String(Date.now() + EMBED_CREDENTIAL_MS)
+      const signature = this.bearerSignature(expires, audience === 'public' ? this.publicOrigin : 'loopback')
+      return send(200, { credential: `drb1.${expires}.${signature}`, expiresAt: Number(expires) })
     }
     if (!authenticated) return deny(401, 'Sign in to Diff Review')
     // Bearer clients do not use ambient credentials. Browsers must prove their origin.
