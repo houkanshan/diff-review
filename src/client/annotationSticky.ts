@@ -54,32 +54,6 @@ function pierreLineMatchesSide(element: HTMLElement, side: 'old' | 'new'): boole
   return true
 }
 
-function pierreLineElement(
-  root: ShadowRoot,
-  side: 'old' | 'new',
-  line: number,
-): HTMLElement | null {
-  const preferred = LINE_TYPE_BY_SIDE[side]
-  const selectors = [
-    `[data-line-type="${preferred}"][data-line="${line}"]`,
-    `[data-line-type="${preferred}"][data-column-number="${line}"]`,
-    `[data-line-type="context"][data-line="${line}"]`,
-    `[data-line-type="context"][data-column-number="${line}"]`,
-    `[data-line-type="context-expanded"][data-line="${line}"]`,
-    `[data-line-type="context-expanded"][data-column-number="${line}"]`,
-  ]
-  for (const selector of selectors) {
-    for (const element of root.querySelectorAll<HTMLElement>(selector)) {
-      if (pierreLineMatchesSide(element, side)) return element
-    }
-  }
-  return null
-}
-
-function relativeBottom(element: HTMLElement, scrollerTop: number): number {
-  return element.getBoundingClientRect().bottom - scrollerTop
-}
-
 function pierreFileNode(scroller: HTMLElement, filePath: string): HTMLElement | null {
   return [...scroller.querySelectorAll<HTMLElement>('diff-review-diffs')].find((node) => {
     const id = node.querySelector('[data-file-id]')?.getAttribute('data-file-id')
@@ -100,61 +74,63 @@ export function fileOccupiesDockEdge(
   return fileTop < viewportBottom && fileBottom >= viewportBottom - 4
 }
 
-export function measurePierreRangeGeometry(
-  scroller: HTMLElement,
-  filePath: string,
-  side: 'old' | 'new',
-  startLine: number,
-  endSide: 'old' | 'new',
-  endLine: number,
-): StickyRangeGeometry | null {
-  const fileNode = pierreFileNode(scroller, filePath)
-  const root = fileNode?.shadowRoot
-  if (fileNode == null || root == null) return null
+type Side = 'old' | 'new'
 
-  const scrollerRect = scroller.getBoundingClientRect()
-  const fileRect = fileNode.getBoundingClientRect()
-  const header = root.querySelector<HTMLElement>('[data-diffs-header]')
-  const viewportTop = header == null
-    ? 0
-    : Math.max(0, header.getBoundingClientRect().bottom - scrollerRect.top)
-  const viewportBottom = scroller.clientHeight
-
-  const startEl = pierreLineElement(root, side, startLine)
-  const endEl = pierreLineElement(root, endSide, endLine)
-  let startBottom = startEl == null ? null : relativeBottom(startEl, scrollerRect.top)
-  let endBottom = endEl == null ? null : relativeBottom(endEl, scrollerRect.top)
-
-  if (startBottom == null || endBottom == null) {
-    const startVisible: VisibleLineSample[] = []
-    const endVisible: VisibleLineSample[] = []
-    for (const element of root.querySelectorAll<HTMLElement>('[data-line-type]')) {
-      const line = lineNumberOf(element)
-      if (!Number.isFinite(line)) continue
-      const sample = { line, bottom: relativeBottom(element, scrollerRect.top) }
-      if (pierreLineMatchesSide(element, side)) startVisible.push(sample)
-      if (pierreLineMatchesSide(element, endSide)) endVisible.push(sample)
+function measureLines(root: ShadowRoot, origin: number) {
+  const visible = { old: [] as VisibleLineSample[], new: [] as VisibleLineSample[] }
+  type RankedLine = VisibleLineSample & { rank: number }
+  const exact = { old: new Map<number, RankedLine>(), new: new Map<number, RankedLine>() }
+  for (const element of root.querySelectorAll<HTMLElement>('[data-line-type]')) {
+    const line = lineNumberOf(element)
+    if (!Number.isFinite(line)) continue
+    const type = element.dataset.lineType
+    // Prefer changed lines, then context, then expanded context; prefer content over gutter.
+    const rank = (type === 'context' ? 2 : type === 'context-expanded' ? 4 : 0)
+      + (element.dataset.line == null ? 1 : 0)
+    const sample = { line, bottom: element.getBoundingClientRect().bottom - origin, rank }
+    for (const side of ['old', 'new'] as const) {
+      if (!pierreLineMatchesSide(element, side)) continue
+      visible[side].push(sample)
+      if (rank < (exact[side].get(line)?.rank ?? Infinity)) exact[side].set(line, sample)
     }
-    const inferred = resolveUnmountedRangeEdges(
-      startLine,
-      endLine,
-      startBottom,
-      endBottom,
-      startVisible,
-      endVisible,
-    )
-    startBottom = inferred.startBottom
-    endBottom = inferred.endBottom
   }
+  return { visible, exact }
+}
 
-  if (startBottom == null || endBottom == null) return null
-  return {
-    startBottom,
-    endBottom,
-    viewportTop,
-    viewportBottom,
-    fileTop: fileRect.top - scrollerRect.top,
-    fileBottom: fileRect.bottom - scrollerRect.top,
+/** A snapshot lives for one overlay sync only: virtual rows can be recycled on the next scroll. */
+export function createDockRangeReader(scroller: HTMLElement) {
+  const origin = scroller.getBoundingClientRect().top
+  const viewportBottom = scroller.clientHeight
+  const files = new Map<string, HTMLElement>()
+  for (const node of scroller.querySelectorAll<HTMLElement>('diff-review-diffs')) {
+    const id = node.querySelector('[data-file-id]')?.getAttribute('data-file-id') ?? node.getAttribute('data-file-id')
+    if (id && !files.has(id)) files.set(id, node)
+  }
+  function measure(filePath: string) {
+    const file = files.get(filePath)
+    const root = file?.shadowRoot
+    if (!file || !root) return null
+    const rect = file.getBoundingClientRect()
+    const fileTop = rect.top - origin
+    const fileBottom = rect.bottom - origin
+    if (!fileOccupiesDockEdge(fileTop, fileBottom, viewportBottom)) return null
+    const header = root.querySelector<HTMLElement>('[data-diffs-header]')
+    const viewportTop = header ? Math.max(0, header.getBoundingClientRect().bottom - origin) : 0
+    return { bounds: { fileTop, fileBottom, viewportTop, viewportBottom }, ...measureLines(root, origin) }
+  }
+  const cache = new Map<string, ReturnType<typeof measure>>()
+  return (filePath: string, side: Side, startLine: number, endSide: Side, endLine: number): StickyRangeGeometry | null => {
+    if (!cache.has(filePath)) cache.set(filePath, measure(filePath))
+    const file = cache.get(filePath)
+    if (!file) return null
+    const start = file.exact[side].get(startLine)
+    const end = file.exact[endSide].get(endLine)
+    const { startBottom, endBottom } = start && end
+      ? { startBottom: start.bottom, endBottom: end.bottom }
+      : resolveUnmountedRangeEdges(startLine, endLine, start?.bottom ?? null, end?.bottom ?? null,
+          file.visible[side], file.visible[endSide])
+    if (startBottom == null || endBottom == null) return null
+    return { ...file.bounds, startBottom, endBottom }
   }
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import {
+  createDockRangeReader,
   dockCeiling,
   dockedCardBottom,
   resolveUnmountedRangeEdges,
@@ -20,6 +21,35 @@ const midRange = {
 }
 
 describe('annotation sticky geometry', () => {
+  test('shares measurements across ranges but not across scroll frames', () => {
+    let reads = 0
+    let bottom = 100
+    const row = (line: number, type: string) => ({
+      dataset: { line: String(line), lineType: type },
+      getBoundingClientRect() { reads++; return { bottom: bottom + line } },
+    })
+    const file = {
+      querySelector: () => null,
+      getAttribute: () => 'demo',
+      getBoundingClientRect: () => ({ top: 0, bottom: 900 }),
+      shadowRoot: {
+        querySelector: () => null,
+        querySelectorAll: () => [row(1, 'change-deletion'), row(2, 'change-addition')],
+      },
+    }
+    const scroller = {
+      clientHeight: 600, getBoundingClientRect: () => ({ top: 10 }), querySelectorAll: () => [file],
+    } as unknown as HTMLElement
+    const read = createDockRangeReader(scroller)
+    for (let i = 0; i < 150; i++) {
+      expect(read('demo', 'old', 1, 'new', 2)).toMatchObject({ startBottom: 91, endBottom: 92 })
+    }
+    expect(reads).toBe(2)
+    bottom = 80
+    expect(createDockRangeReader(scroller)('demo', 'old', 1, 'new', 2)?.endBottom).toBe(72)
+    expect(reads).toBe(4)
+  })
+
   test('docks while the range is on screen and in-doc is still below', () => {
     expect(stickyOverlayMode(midRange, 80, null)).toBe('dock')
     expect(stickyOverlayMode(midRange, 80, 900)).toBe('dock')

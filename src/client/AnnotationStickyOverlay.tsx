@@ -9,7 +9,7 @@ import {
   dockedCardBottom,
   measureInDocCards,
   measurePierreColumnLeft,
-  measurePierreRangeGeometry,
+  createDockRangeReader,
   measureStickyCardBox,
   overlayCardBox,
   selectDockedAnnotationIds,
@@ -42,6 +42,14 @@ export function AnnotationStickyOverlay({
 
   useLayoutEffect(() => {
     if (scroller == null) return
+    const visible = annotations.filter((annotation) =>
+      annotation.comment != null &&
+      annotation.archivedAt == null &&
+      !collapsedFiles.has(fileIdForAnnotation(annotation, files)),
+    )
+    const ranges = annotationThreads(visible).map(({ root }) => ({
+      root, fileId: fileIdForAnnotation(root, files),
+    }))
     let frame = 0
     const sync = () => {
       const candidates: Array<{
@@ -53,22 +61,16 @@ export function AnnotationStickyOverlay({
       }> = []
       const rangeStartBottoms = new Map<string, number>()
       let viewportBottom = scroller.clientHeight
-      const visible = annotations.filter((annotation) =>
-        annotation.comment != null &&
-        annotation.archivedAt == null &&
-        !collapsedFiles.has(fileIdForAnnotation(annotation, files)),
-      )
-      for (const { root } of annotationThreads(visible)) {
-        const fileId = fileIdForAnnotation(root, files)
-        const geometry = measurePierreRangeGeometry(
-          scroller,
+      const readRange = ranges.length ? createDockRangeReader(scroller) : null
+      for (const { root, fileId } of ranges) {
+        const geometry = readRange?.(
           fileId,
           root.side,
           root.startLine,
           root.endSide ?? root.side,
           root.endLine,
         )
-        if (geometry == null) continue
+        if (geometry == null || geometry.startBottom >= geometry.viewportBottom) continue
         const inDoc = measureStickyCardBox(scroller, root.id)
         const height = inDoc?.height ?? nodes.current.get(root.id)?.offsetHeight ?? DEFAULT_CARD_HEIGHT
         if (stickyOverlayMode(geometry, height, inDoc?.top ?? null) !== 'dock') continue
