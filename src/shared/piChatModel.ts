@@ -35,13 +35,11 @@ export function findPiChatModel(
 export function defaultPiChatModel(
   models: readonly PiChatModelOption[] = [],
 ): PiChatModelChoice {
-  const selected = models.find((model) => model.id === 'gpt-6.1-sol') ?? models[0]
-  if (selected != null) return normalizePiChatModelChoice(selected)
-  return {
-    provider: 'openai-codex',
-    modelId: 'gpt-6.1-sol',
-    thinkingLevel: 'medium',
-  }
+  const modelId = 'gpt-6.3-astra'
+  const selected = models.find((model) => model.id === modelId) ?? models[0]
+  return selected
+    ? normalizePiChatModelChoice(selected, 'low')
+    : { provider: 'openai-codex', modelId, thinkingLevel: 'low' }
 }
 
 export function piChatModelLabel(

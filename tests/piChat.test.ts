@@ -300,8 +300,12 @@ xai             grok-4.6                                                  500K  
         provider: 'openai-codex', modelId, thinkingLevel: 'medium',
       })).toBe(false)
     }
-    expect(defaultPiChatModel().modelId).toBe('gpt-6.1-sol')
-    expect(defaultPiChatModel(filterPiChatModels(listed)).modelId).toBe('gpt-6.1-sol')
+    const expected = { provider: 'openai-codex', modelId: 'gpt-6.3-astra', thinkingLevel: 'low' }
+    expect(defaultPiChatModel()).toEqual(expected)
+    expect(defaultPiChatModel(filterPiChatModels([
+      ...listed,
+      { provider: 'openai-codex', id: 'gpt-6.3-astra', name: 'GPT-6.3 astra', thinking: true },
+    ]))).toEqual(expected)
     expect(defaultPiChatModel([
       { provider: 'openai-codex', id: 'gpt-6-astra', name: 'GPT-6 astra', thinking: true },
       { provider: 'openai-codex', id: 'gpt-6-sol', name: 'GPT-6 sol', thinking: true },

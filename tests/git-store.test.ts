@@ -982,8 +982,9 @@ describe('local review storage', () => {
       expect(systemPrompt).toContain(`git diff ${session.revisionBaseOid} ${session.revisionHeadOid} --`)
       expect(systemPrompt).toContain('<pr-description>\nMoves accounts into a new table.\n</pr-description>')
       expect(lines).toContain('--model')
-      expect(lines).toContain('openai-codex/gpt-6.1-sol')
+      expect(lines).toContain('openai-codex/gpt-6.3-astra')
       expect(lines).toContain('--thinking')
+      expect(lines).toContain('low')
       expect(lines).toContain('--mode')
       expect(lines).toContain('rpc')
       expect(lines).toContain('--session-dir')
@@ -1053,7 +1054,7 @@ describe('local review storage', () => {
         modelId: 'gpt-5.6-sol',
         thinkingLevel: 'high',
       })
-      expect(runner.getChat(session.id).model?.modelId).toBe('gpt-6.1-sol')
+      expect(runner.getChat(session.id).model?.modelId).toBe('gpt-6.3-astra')
       expect(runner.setChatModel(session.id, choice)).toEqual(choice)
       expect(runner.getChat(session.id).model).toEqual(choice)
       const sent = await runner.send(session.id, 'Use sol')
