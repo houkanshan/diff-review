@@ -3,7 +3,8 @@ import { useSetAtom } from 'jotai'
 
 import { annotationThreads } from '../shared/annotationThreads'
 import type { SessionAnnotation } from '../shared/types'
-import { fileIdForAnnotation, stickyOverlayIdsAtom } from './annotationComposer'
+import { fileIdForAnnotation } from './reviewFileGroups'
+import { stickyOverlayIdsAtom } from './annotationComposer'
 import {
   dockCeiling,
   dockedCardBottom,

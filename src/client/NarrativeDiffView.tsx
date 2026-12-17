@@ -1,7 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { FileDiff, Virtualizer, useVirtualizer, type CodeViewItem, type FileDiffOptions } from '@pierre/diffs/react'
 import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFileDiff, type CodeViewLineSelection, type FileDiff as FileDiffInstance, type FileDiffMetadata, type SelectionSide } from '@pierre/diffs'
-import type { NarrativeGroup, ReviewLineAnnotation } from './annotationComposer'
+import type { NarrativeGroup } from './reviewFileGroups'
+import type { ReviewLineAnnotation } from './annotationComposer'
 
 export interface NarrativeDiffViewHandle {
   scrollToFile(id: string): void

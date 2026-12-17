@@ -14,12 +14,12 @@ import type { ThemedToken } from 'shiki'
 import { ClientError, getDifftasticAvailability, getDifftasticFile, getFileContents } from './api'
 import {
   activeAnnotationById,
-  type NarrativeGroup,
   annotationCoversLine,
   annotationsAtDifftasticRow,
   placeDifftasticAnnotations,
   visibleAnnotationsForFile,
 } from './annotationComposer'
+import type { NarrativeGroup } from './reviewFileGroups'
 import { highlightFileLines, syntaxLanguageFor } from './syntaxHighlight'
 import { ShortcutTooltip } from './ShortcutTooltip'
 import { writeClipboardText } from './clipboard'
@@ -129,8 +129,7 @@ function snapDifftasticScroll(scroller: HTMLElement, node: HTMLElement, offset: 
 
 type DifftasticViewProps = {
   session: ReviewSession
-  files: FileDiffMetadata[]
-  narrativeGroups?: NarrativeGroup<FileDiffMetadata>[]
+  narrativeGroups: NarrativeGroup<FileDiffMetadata>[]
   renderOverview?(group: NarrativeGroup<FileDiffMetadata>): ReactNode
   layout: 'unified' | 'split'
   resolvedTheme: 'light' | 'dark'
@@ -192,7 +191,6 @@ function DifftasticGuide({ checking, hint }: { checking: boolean; hint: string }
 
 function DifftasticFiles({
   session,
-  files,
   narrativeGroups,
   renderOverview,
   layout,
@@ -245,9 +243,9 @@ function DifftasticFiles({
         if (next != null) onVisibleFileChange?.(next)
       }}
     >
-      {(narrativeGroups ?? [{ key: 'other', label: 'Changes', section: null, files, references: [] }]).flatMap((group) => [
+      {narrativeGroups.flatMap((group) => [
         <Fragment key={`section:${group.key}`}>
-          {narrativeGroups?.some((entry) => entry.section != null) && renderOverview?.(group)}
+          {renderOverview?.(group)}
         </Fragment>,
         ...group.files.map((file) => (
           <DifftasticFile

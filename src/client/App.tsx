@@ -220,10 +220,6 @@ import {
   activeFilePathAtom,
   areCodeViewSelectionsEqual,
   buildCodeViewItems,
-  groupReviewFiles,
-  isTestFilePath,
-  type NarrativeGroup,
-  fileIdForAnnotation,
   composerDraftAtom,
   composerSelectionAtom,
   composerSessionIdAtom,
@@ -234,6 +230,7 @@ import {
   stickyOverlayIdsAtom,
   type ReviewLineAnnotation,
 } from './annotationComposer'
+import { fileIdForAnnotation, groupReviewFiles, isTestFilePath, type NarrativeGroup } from './reviewFileGroups'
 import { PIERRE_COLLAPSED_CONTEXT_THRESHOLD } from './annotationPlacement'
 import { AnnotationStickyOverlay } from './AnnotationStickyOverlay'
 import { ScopeStickyOverlay } from './ScopeStickyOverlay'
@@ -2443,9 +2440,8 @@ function ReviewWorkspace({
             ) : renderer === 'difftastic' ? (
               <DifftasticView
                 session={session}
-                files={displayFiles}
                 narrativeGroups={narrativeGroups}
-                renderOverview={renderNarrativeOverview}
+                renderOverview={narrativeMode ? renderNarrativeOverview : undefined}
                 layout={layout}
                 resolvedTheme={resolvedTheme}
                 hoveredAnnotationId={hoveredAnnotationId}

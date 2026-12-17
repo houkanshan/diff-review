@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { groupReviewFiles, orderReviewFiles, visibleAnnotationsForFile, areSavedAnnotationsEqual } from '../src/client/annotationComposer'
+import { groupReviewFiles, orderReviewFiles } from '../src/client/reviewFileGroups'
+import { visibleAnnotationsForFile, areSavedAnnotationsEqual } from '../src/client/annotationComposer'
 import type { SessionAnnotation, SessionSection } from '../src/shared/types'
 
 const files = [{ name: 'a.ts' }, { name: 'new.ts', prevName: 'old.ts' }, { name: 'b.ts' }, { name: 'other.ts' }]

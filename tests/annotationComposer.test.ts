@@ -8,10 +8,9 @@ import {
   annotationsAtDifftasticRow,
   annotationsForFile,
   buildCodeViewItems,
-  fileIdForAnnotation,
-  orderReviewFiles,
   placeDifftasticAnnotations,
 } from '../src/client/annotationComposer.js'
+import { fileIdForAnnotation, orderReviewFiles } from '../src/client/reviewFileGroups.js'
 import type { DifftasticHunk, SessionAnnotation } from '../src/shared/types.js'
 
 function fileDiff(name: string, prevName?: string): FileDiffMetadata {
