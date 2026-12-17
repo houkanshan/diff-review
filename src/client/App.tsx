@@ -221,6 +221,7 @@ import {
   areCodeViewSelectionsEqual,
   buildCodeViewItems,
   groupReviewFiles,
+  isTestFilePath,
   type NarrativeGroup,
   fileIdForAnnotation,
   composerDraftAtom,
@@ -2116,10 +2117,10 @@ function ReviewWorkspace({
   }, [diffNavigated, narrativeMode, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
-    <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? 'other'}>
+    <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? group.key}>
       <div className="narrative-overview-header">
         <div className="narrative-overview-title">
-          <h2>{group.section?.prefix ?? 'Other changes'}</h2>
+          <h2>{group.label}</h2>
           <SectionStatsLabel files={group.files} />
         </div>
         <SectionFoldButton
@@ -2151,7 +2152,7 @@ function ReviewWorkspace({
   const renderFileRail = () => (
     <FileRail
       files={parsedFiles}
-      groups={narrativeMode ? narrativeGroups : null}
+      groups={narrativeMode || narrativeGroups.length > 1 ? narrativeGroups : null}
       viewedFiles={viewedFiles}
       resolvedTheme={resolvedTheme}
       onSelect={selectFile}
@@ -2531,14 +2532,6 @@ function ReviewWorkspace({
   )
   if (embedded) return content
   return <main className="review-shell">{content}</main>
-}
-
-function isTestFilePath(filePath: string): boolean {
-  const normalized = filePath.replaceAll('\\', '/')
-  if (normalized.includes('/__tests__/') || normalized.startsWith('__tests__/')) return true
-  if (normalized.includes('/.e2e-pilot/') || normalized.startsWith('.e2e-pilot/')) return true
-  if (normalized.startsWith('e2e/')) return true
-  return /(?:\.test\.tsx?|\.spec\.ts|\.spec\.js|_test\.[^/]+)$/.test(normalized)
 }
 
 function ReviewPanelToggle({
@@ -5294,9 +5287,9 @@ function SectionFileList({
   return (
     <div className="section-file-list">
       {groups.map((group) => {
-        const label = group.section?.prefix ?? 'Other changes'
+        const label = group.label
         return (
-          <section key={group.section?.prefix ?? '\0other'} className="section-file-group" aria-label={label}>
+          <section key={group.key} className="section-file-group" aria-label={label}>
             <h3 className="section-file-heading">
               <span className="section-file-label">{label}</span>
               <SectionStatsLabel files={group.files} stats={stats} />

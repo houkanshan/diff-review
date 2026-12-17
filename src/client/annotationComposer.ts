@@ -88,7 +88,16 @@ export function fileIdForAnnotation(
   return renamed?.name ?? annotation.filePath
 }
 
+export function isTestFilePath(filePath: string): boolean {
+  const path = filePath.replaceAll('\\', '/')
+  return /(?:^|\/)(?:tests?|__tests__|e2e|\.e2e-pilot)\//i.test(path) ||
+    /(?:^|\/)test_[^/]+\.py$/i.test(path) ||
+    /(?:[._]test|\.spec)\.[^/]+$/i.test(path)
+}
+
 export interface NarrativeGroup<T> {
+  key: string
+  label: string
   section: SessionSection | null
   files: T[]
   references: SessionAnnotation[]
@@ -114,7 +123,7 @@ export function groupReviewFiles<T extends { name: string; prevName?: string | n
     note.comment != null,
   ).sort((left, right) => left.createdAt.localeCompare(right.createdAt))
   const groups = orderedSections.map((section): NarrativeGroup<T> => {
-    const group: NarrativeGroup<T> = { section, files: [], references: [] }
+    const group: NarrativeGroup<T> = { key: `section:${section.prefix}`, label: section.prefix, section, files: [], references: [] }
     const sectionFiles = new Set<string>()
     for (const note of notes) {
       if (note.sectionPrefix !== section.prefix) continue
@@ -141,7 +150,19 @@ export function groupReviewFiles<T extends { name: string; prevName?: string | n
     ranked.delete(path)
   }
   rest.push(...remaining.filter((file) => ranked.has(file.name)))
-  if (rest.length > 0) groups.push({ section: null, files: rest, references: [] })
+  const changes: T[] = []
+  const tests: T[] = []
+  for (const file of rest) {
+    if (isTestFilePath(file.name)) tests.push(file)
+    else changes.push(file)
+  }
+  if (changes.length) groups.push({
+    key: 'other', label: sections.length ? 'Other changes' : 'Changes',
+    section: null, files: changes, references: [],
+  })
+  if (tests.length) groups.push({
+    key: 'tests', label: 'Tests', section: null, files: tests, references: [],
+  })
   return groups
 }
 

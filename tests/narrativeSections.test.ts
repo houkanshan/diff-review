@@ -15,6 +15,22 @@ function note(id: string, filePath: string, sectionPrefix: string | null, overri
 }
 
 describe('narrative section grouping', () => {
+  test('puts tests last while preserving ranked order within each default group', () => {
+    const paths = ['tests/a.ts', 'latest.ts', 'a.test.js', 'src/test_utils.py', 'b.ts', 'src/a.spec.tsx', 'pkg/a_test.go']
+    const groups = groupReviewFiles(paths.map(name => ({ name })), [], [], ['a.test.js', 'b.ts'])
+    expect(groups.map(group => [group.label, group.files.map(file => file.name)])).toEqual([
+      ['Changes', ['b.ts', 'latest.ts']],
+      ['Tests', ['a.test.js', 'tests/a.ts', 'src/test_utils.py', 'src/a.spec.tsx', 'pkg/a_test.go']],
+    ])
+  })
+
+  test('keeps explicitly assigned tests in their section and skips empty groups', () => {
+    const files = [{ name: 'test/a.ts' }, { name: '__tests__/b.ts' }]
+    const groups = groupReviewFiles(files, [note('1', files[0].name, 'Tests')], [section('Tests', 1)])
+    expect(groups.map(group => group.files)).toEqual([[files[0]], [files[1]]])
+    expect(groups[0].key).not.toBe(groups[1].key)
+  })
+
   test('sorts finite order numerically, then creation time, with stable creation ties and empty overviews', () => {
     const sections = [section('late', 10), section('same-new', 2, '2026-01-03'),
       section('same-old', 2), section('same-tie', 2), section('first', -1),

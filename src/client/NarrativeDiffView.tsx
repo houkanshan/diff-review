@@ -132,7 +132,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
     <Virtualizer className="diff-view">
       <VirtualizerLayout groups={props.groups} options={props.options} />
       {props.groups.flatMap((group) => [
-        <div key={`overview:${group.section?.prefix ?? 'other'}`}>{props.renderOverview(group)}</div>,
+        <div key={`overview:${group.key}`}>{props.renderOverview(group)}</div>,
         ...group.files.flatMap((file) => {
           const item = byId.get(file.name)
           if (item?.type !== 'diff') return []

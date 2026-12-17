@@ -245,8 +245,8 @@ function DifftasticFiles({
         if (next != null) onVisibleFileChange?.(next)
       }}
     >
-      {(narrativeGroups ?? [{ section: null, files, references: [] }]).flatMap((group) => [
-        <Fragment key={`section:${group.section?.prefix ?? 'other'}`}>
+      {(narrativeGroups ?? [{ key: 'other', label: 'Changes', section: null, files, references: [] }]).flatMap((group) => [
+        <Fragment key={`section:${group.key}`}>
           {narrativeGroups?.some((entry) => entry.section != null) && renderOverview?.(group)}
         </Fragment>,
         ...group.files.map((file) => (
