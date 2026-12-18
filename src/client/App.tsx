@@ -1429,6 +1429,7 @@ function ReviewWorkspace({
       orderByAnnotation ? jevFileOrder?.paths ?? null : null),
     [jevFileOrder, orderByAnnotation, parsedFiles, session.annotations, session.sections],
   )
+  const showGroups = narrativeMode || narrativeGroups.length > 1
   const displayFiles = useMemo(() => narrativeGroups.flatMap((group) => group.files), [narrativeGroups])
 
   const items = useMemo<CodeViewItem<ReviewLineAnnotation>[]>(() => {
@@ -2149,7 +2150,7 @@ function ReviewWorkspace({
   const renderFileRail = () => (
     <FileRail
       files={parsedFiles}
-      groups={narrativeMode || narrativeGroups.length > 1 ? narrativeGroups : null}
+      groups={showGroups ? narrativeGroups : null}
       viewedFiles={viewedFiles}
       resolvedTheme={resolvedTheme}
       onSelect={selectFile}
@@ -2441,7 +2442,7 @@ function ReviewWorkspace({
               <DifftasticView
                 session={session}
                 narrativeGroups={narrativeGroups}
-                renderOverview={narrativeMode ? renderNarrativeOverview : undefined}
+                renderOverview={showGroups ? renderNarrativeOverview : undefined}
                 layout={layout}
                 resolvedTheme={resolvedTheme}
                 hoveredAnnotationId={hoveredAnnotationId}
@@ -2486,6 +2487,10 @@ function ReviewWorkspace({
                       setActiveFilePath((current) => current === next ? current : next)
                     }
                   }}
+                  renderHeaderPrefix={showGroups ? (item) => {
+                    const group = narrativeGroups.find(group => group.files[0]?.name === item.id)
+                    return group ? <span className="default-group-label">{group.label}</span> : null
+                  } : undefined}
                   renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
                   renderHeaderMetadata={renderHeaderMetadata}
                   renderAnnotation={(...args) => renderAnnotation(args[0])}
