@@ -68,6 +68,7 @@ import {
   Copy as CopyIcon,
   Pencil as EditIcon,
   RefreshCw as RefreshIcon,
+  Search as SearchIcon,
   Lock as LockIcon,
   FolderGit2 as RepositoryIcon,
   RotateCcw as RestoreIcon,
@@ -207,7 +208,7 @@ import { OpenInEditorButton } from './OpenInEditorButton'
 import { ShortcutTooltip } from './ShortcutTooltip'
 import { writeClipboardText } from './clipboard'
 import { showCopiedToast } from './Toasts'
-import { publishEmbedLocation } from './embedBridge'
+import { publishEmbedLocation, setEmbedSearch } from './embedBridge'
 import { type AppRoute } from './router'
 import { useHostEnvironment } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
@@ -1753,12 +1754,19 @@ function ReviewWorkspace({
     }
   }, [])
 
-  // CodeView binds find only while focus is inside it; open it from anywhere on the page.
-  // Narrative and difftastic views are not CodeView, so they keep the browser's find.
-  const codeViewActive = renderer !== 'difftastic' && !narrativeMode && items.length > 0
-  useHotkey('Mod+F', () => {
+  // Only advertise search for a visible CodeView, not the PR overview or other renderers.
+  const codeViewActive = (pullRequest == null || pullRequestView === 'diff')
+    && renderer !== 'difftastic' && !narrativeMode && items.length > 0
+  const openSearch = useCallback(() => {
     viewerRef.current?.openSearch({ scope: 'all' })
-  }, { enabled: codeViewActive, target: host.hotkeyTarget })
+  }, [])
+  useHotkey('Mod+F', openSearch, { enabled: codeViewActive, target: host.hotkeyTarget })
+  useEffect(() => {
+    if (!codeViewActive) return
+    const register = host.embedded ? host.onSearchChange : setEmbedSearch
+    register?.(openSearch)
+    return () => register?.(null)
+  }, [codeViewActive, host.embedded, host.onSearchChange, openSearch])
 
   useHotkey('V', () => {
     const pointer = lastPointerRef.current
@@ -2302,6 +2310,17 @@ function ReviewWorkspace({
               }}
               onThemeChange={onThemeChange}
             />
+            {codeViewActive && (
+              <ShortcutTooltip label="Search diff" shortcut="⌘F">
+                <button
+                  className="icon-button"
+                  onClick={openSearch}
+                  aria-label="Search diff"
+                >
+                  <SearchIcon />
+                </button>
+              </ShortcutTooltip>
+            )}
           </>
         )}
         <button

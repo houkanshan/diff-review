@@ -18,6 +18,7 @@ export interface HostEnvironment {
   portalContainer: HTMLElement | undefined
   /** Element that owns single-key shortcuts; `undefined` listens on the whole document. */
   hotkeyTarget: HTMLElement | undefined
+  onSearchChange?(openSearch: (() => void) | null): void
 }
 
 export const standaloneEnvironment: HostEnvironment = {

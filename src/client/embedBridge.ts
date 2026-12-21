@@ -42,18 +42,32 @@ function connectNonce(value: unknown): string | null {
   return message.nonce.length > 0 && message.nonce.length <= 128 ? message.nonce : null
 }
 
+let openSearch: (() => void) | null = null
+
+export function setEmbedSearch(handler: (() => void) | null): void {
+  openSearch = handler
+  publishEmbedLocation()
+}
+
 export function publishEmbedLocation(): void {
   if (!peer) return
   peer.source.postMessage({
     type: LOCATION_TYPE,
     nonce: peer.nonce,
     href: window.location.href,
+    ...(openSearch && { canSearch: true }),
   }, peer.origin)
 }
 
 export function installEmbedBridge(): void {
   window.addEventListener('message', (event) => {
     if (window.parent === window || event.source !== window.parent) return
+    if (event.data?.type === 'pi-monitor:diff-review-search') {
+      if (peer && event.source === peer.source && event.origin === peer.origin && event.data.nonce === peer.nonce) {
+        openSearch?.()
+      }
+      return
+    }
     const nonce = connectNonce(event.data)
     if (!nonce) return
     const candidate = { source: event.source as WindowProxy, origin: event.origin, nonce }

@@ -5,6 +5,7 @@ import {
   isAllowedEmbedParentOrigin,
   publishEmbedLocation,
   setEmbedOrigins,
+  setEmbedSearch,
 } from '../src/client/embedBridge'
 
 afterEach(() => { setEmbedOrigins([]); vi.unstubAllGlobals() })
@@ -112,6 +113,21 @@ describe('Diff Review embed bridge', () => {
       nonce: 'nonce-1',
       href: 'http://127.0.0.1:47658/s/drs_abc',
     }, 'http://127.0.0.1:4899')
+
+    const search = vi.fn()
+    setEmbedSearch(search)
+    const origin = 'http://127.0.0.1:4899'
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ canSearch: true }), origin)
+    const request = { type: 'pi-monitor:diff-review-search', nonce: 'nonce-1' }
+    dispatch({}, origin, request)
+    dispatch(parent, 'http://localhost:4899', request)
+    dispatch(parent, origin, { ...request, nonce: 'wrong' })
+    expect(search).not.toHaveBeenCalled()
+    dispatch(parent, origin, request)
+    expect(search).toHaveBeenCalledOnce()
+    setEmbedSearch(null)
+    dispatch(parent, origin, request)
+    expect(search).toHaveBeenCalledOnce()
 
     fakeWindow.location.href = 'http://127.0.0.1:47658/pull-requests?repo=%2Ftmp%2Frepo'
     publishEmbedLocation()

@@ -25,6 +25,8 @@ export interface DiffReviewMountOptions {
   path: string
   /** Receives every in-app navigation as a route path. */
   onPathChange?(path: string): void
+  /** Lets the host route Find to this review only while its code viewer is available. */
+  onSearchChange?(openSearch: (() => void) | null): void
 }
 
 export interface DiffReviewHandle {
@@ -57,11 +59,13 @@ function HostedClient({
   container,
   path,
   onPathChange,
+  onSearchChange,
 }: {
   shadow: ShadowRoot
   container: HTMLElement
   path: string
   onPathChange?(path: string): void
+  onSearchChange?: DiffReviewMountOptions['onSearchChange']
 }) {
   const [queryClient] = useState(() => new QueryClient({
     defaultOptions: { queries: { staleTime: 60_000, retry: false, refetchOnWindowFocus: false } },
@@ -75,7 +79,8 @@ function HostedClient({
     layoutElement: container,
     portalContainer,
     hotkeyTarget: container,
-  }), [container, onPathChange, path, portalContainer, shadow])
+    onSearchChange,
+  }), [container, onPathChange, onSearchChange, path, portalContainer, shadow])
   useEffect(() => () => queryClient.clear(), [queryClient])
   return (
     <HostEnvironmentContext.Provider value={environment}>
@@ -112,7 +117,7 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
   const render = () => {
     root?.render(
       <StrictMode>
-        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} />
+        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} />
       </StrictMode>,
     )
   }
