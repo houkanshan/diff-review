@@ -8,6 +8,14 @@ disable-model-invocation: true
 
 Help someone review this diff. Explain the change in the context of what moved, appeared, or disappeared — purpose, behavior deltas, risks, and tests. A reviewer already has the new code; they need why this hunk is here and how it relates to the rest of the patch.
 
+Explain every distinct change in the diff with inline annotations, not just the main changes or a representative selection.
+
+Group related edits into one annotation when it fully explains all of them. A section overview does not replace inline explanations.
+
+Skip a change only when its intent is immediately clear from the diff itself, as is often the case with documentation and tests.
+
+Before finishing, check the entire diff for unexplained changes.
+
 Example: `retry()` deleted from `a.ts` and added in `b.ts` → one note that this is a move into `b.ts`, and why that home makes sense.
 
 Explain in plain human language, with no jargon and speak coherently. Use the system’s established terms for features, concepts, and states consistently. If a term may be unfamiliar, explain it briefly rather than replacing it with a new name. The user didn't read the code so do not assume they have the context.

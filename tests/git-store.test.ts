@@ -951,6 +951,10 @@ describe('local review storage', () => {
       expect(explained.overlay?.userText).toContain(`diff-review section set ${session.id}`)
       expect(explained.overlay?.userText).toContain(`diff-review annotation add ${session.id}`)
       expect(explained.overlay?.userText).toContain(`diff-review annotation update ${session.id}`)
+      expect(explained.overlay?.userText).toContain('Explain every distinct change in the diff with inline annotations')
+      expect(explained.overlay?.userText).toContain('Skip a change only when its intent is immediately clear')
+      expect(explained.overlay?.userText).toContain('check the entire diff for unexplained changes')
+      expect(explained.overlay?.userText).not.toContain('at least one annotation per changed file')
       expect(explained.overlay?.userText).toContain('The user has not read the code')
       expect(explained.overlay?.userText).toContain('start with one short, plain-language sentence')
       expect(explained.overlay?.userText).toContain(

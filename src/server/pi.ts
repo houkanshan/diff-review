@@ -967,6 +967,14 @@ function buildReviewPrompt(
 ): string {
   return `Help someone review PR #${pullRequestNumber}. Explain the change in the context of what moved, appeared, or disappeared — purpose, behavior deltas, risks, and tests. A reviewer already has the new code; they need why this hunk is here and how it relates to the rest of the patch. Do not perform a code review or limit annotations to defects.
 
+Explain every distinct change in the diff with inline annotations, not just the main changes or a representative selection.
+
+Group related edits into one annotation when it fully explains all of them. A section overview does not replace inline explanations.
+
+Skip a change only when its intent is immediately clear from the diff itself, as is often the case with documentation and tests.
+
+Before finishing, check the entire diff for unexplained changes.
+
 Example: retry() deleted from a.ts and added in b.ts → one note that this is a move into b.ts, and why that home makes sense.
 
 Explain in plain human language, without jargon. Use the system's established terms for features, concepts, and states consistently; briefly explain unfamiliar terms rather than replacing them. The user has not read the code, so give enough context to understand each explanation. For each explanation, start with one short, plain-language sentence saying what changed. Leave a blank line, then add the details needed to understand why it changed, how it works, or what to watch for. In the first annotation for each function or logical block you annotate, begin the details with a brief explanation of what that function or block does overall, then explain the local change. Do not repeat this context in later annotations within the same function or block.
@@ -985,7 +993,7 @@ Create a section overview before its annotations. Choose a meaningful uppercase 
 
 Use --body or --body-file (- reads stdin), not both. Prefix inline note bodies with action(domain):, where action describes the edit and domain names the feature. The server assigns stable short IDs such as RETRY-1; use the returned ID to update a note in place, keeping its anchor and replies. Reuse section prefixes when revising overviews. Repeating add creates another note; do not blindly retry an uncertain result. IDs are not reading order. Each file appears once under its earliest ordered referencing section; later sections link to their notes on that file. Unreferenced files remain accessible at the end. Importance is no longer accepted or used for ordering or line wash.
 
-Use new-side line numbers for added/current code and old-side line numbers for deleted code. Add at least one annotation per changed file unless that file's change is obvious. Keep annotations in a reviewable order.`
+Use new-side line numbers for added/current code and old-side line numbers for deleted code. Keep annotations in a reviewable order.`
 }
 
 function isPiInstalled(): boolean {
