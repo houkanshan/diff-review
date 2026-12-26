@@ -121,6 +121,44 @@ svg {
   backdrop-filter: blur(16px);
 }
 
+.stack-layers {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.stack-layers-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 4px;
+  max-width: 720px;
+}
+
+.stack-layers-options button {
+  min-width: 0;
+  padding: 4px 8px;
+  color: var(--text-soft);
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.stack-layers-options button[aria-pressed='true'] { color: var(--text); background: var(--surface-inset); }
+.stack-layers-options button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stack-layers-options button > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stack-layers-options small { color: var(--muted); font-size: 11px; }
+@media (hover: hover) { .stack-layers-options button:hover { color: var(--text); } }
+
 .brand {
   display: flex;
   align-items: center;

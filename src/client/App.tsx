@@ -150,6 +150,7 @@ import type {
   PullRequestWorkspace,
   UpdatePullRequestInput,
   RepositoryInfo,
+  StackLayerStats,
   JevFileOrder,
   ReviewSession,
   ReviewTarget,
@@ -175,6 +176,7 @@ import {
   getPullRequestRevisions,
   getPullRequests,
   getRepositoryInfo,
+  getRepositoryStack,
   getSession,
   getSessionFreshness,
   getSessions,
@@ -1633,7 +1635,7 @@ function ReviewWorkspace({
     onSessionChange(await stageFile(session.id, filePath))
   }, [onSessionChange, session.id])
 
-  const stagingEnabled = targetSupportsStaging(session.target)
+  const stagingEnabled = targetSupportsStaging(session.effectiveTarget)
   const unstagedPathSet = useMemo(
     () => session.unstagedPaths == null ? null : new Set(session.unstagedPaths),
     [session.unstagedPaths],
@@ -2363,6 +2365,7 @@ function ReviewWorkspace({
           />
         )}
       </header>
+      {pullRequest == null && <StackLayers session={session} onOpenSession={onOpenSession} />}
 
       <div
         className={`workspace${pullRequest == null
@@ -4822,6 +4825,72 @@ function RepositoryPicker({
   )
 }
 
+// A parent known only to the host (a pull request base) stays usable while switching layers.
+const stackParentHints = new Map<string, string>()
+
+/** Switches a stacked branch between the layers below it, its own changes, and both. */
+function StackLayers({ session, onOpenSession }: {
+  session: ReviewSession
+  onOpenSession(id: string): void
+}) {
+  const root = session.repositoryRoot
+  if ('parent' in session.target && session.target.parent != null) {
+    stackParentHints.set(root, session.target.parent)
+  }
+  const parent = stackParentHints.get(root) ?? null
+  const stackQuery = useQuery({
+    queryKey: ['repository-stack', root, parent, session.id],
+    queryFn: () => getRepositoryStack(root, parent),
+    placeholderData: (previous, query) => query?.queryKey[1] === root ? previous : undefined,
+  })
+  const { busyTarget, error, choose } = useLocalTargetSwitcher(root, false, onOpenSession)
+  const stack = stackQuery.data
+  if (stack == null) return null
+  const trunkName = stack.defaultBranchRef.replace(/^origin\//, '')
+  const layers: Array<{ name: string; title: string; target: ReviewTarget; stats: StackLayerStats }> = [
+    {
+      name: `Below: ${stack.parent}`,
+      title: `Everything between ${trunkName} and this branch`,
+      target: { kind: 'range', expression: `${stack.trunk}..${stack.base}` },
+      stats: stack.below,
+    },
+    {
+      name: 'This branch',
+      title: `Changes since ${stack.base.slice(0, 8)}, where this branch left ${stack.parent}`,
+      target: { kind: 'stack-worktree', ...(parent == null ? {} : { parent }) },
+      stats: stack.branch,
+    },
+    {
+      name: 'Both',
+      title: `Everything since ${trunkName}`,
+      target: { kind: 'branch-worktree' },
+      stats: stack.both,
+    },
+  ]
+  return (
+    <div className="stack-layers">
+      <div className="stack-layers-options" role="group" aria-label="Stack layer">
+        {layers.map((layer) => (
+          <button
+            key={layer.target.kind}
+            type="button"
+            title={layer.title}
+            aria-pressed={reviewTargetsEqual(session.effectiveTarget, layer.target)}
+            disabled={busyTarget != null}
+            onClick={() => {
+              if (!reviewTargetsEqual(session.effectiveTarget, layer.target)) void choose(layer.target)
+            }}
+          >
+            <span>{layer.name}</span>
+            <small>+{layer.stats.additions} −{layer.stats.deletions}</small>
+          </button>
+        ))}
+      </div>
+      {error != null && <div className="menu-error" role="alert">{error}</div>}
+    </div>
+  )
+}
+
 interface LocalTargetOption {
   target: ReviewTarget
   label: string
@@ -4978,7 +5047,7 @@ function ReviewSourcePicker({
                       key={`${option.target.kind}:${option.detail}`}
                       selected={
                         currentSession != null &&
-                        reviewTargetsEqual(currentSession.target, option.target)
+                        reviewTargetsEqual(currentSession.effectiveTarget, option.target)
                       }
                       label={option.label}
                       detail={option.detail}
@@ -5058,7 +5127,7 @@ function localRevisionLabel(session: ReviewSession | null): string | null {
 function localRevisionSessions(sessions: ReviewSession[]): ReviewSession[] {
   const byRevision = new Map<string, ReviewSession>()
   for (const session of sessions) {
-    if (session.target.kind === 'pr') continue
+    if (session.target.kind === 'pr' || session.target.kind === 'auto') continue
     if (session.revisionBaseOid == null || session.revisionHeadOid == null) continue
     const key = `${session.revisionBaseOid}:${session.revisionHeadOid}`
     const existing = byRevision.get(key)
@@ -6807,10 +6876,10 @@ function EmptyDiff({
     ? { branch: [], local: [] }
     : {
         branch: targetGroups.branch.filter(
-          (option) => !reviewTargetsEqual(session.target, option.target),
+          (option) => !reviewTargetsEqual(session.effectiveTarget, option.target),
         ),
         local: targetGroups.local.filter(
-          (option) => !reviewTargetsEqual(session.target, option.target),
+          (option) => !reviewTargetsEqual(session.effectiveTarget, option.target),
         ),
       }
   const hasAlternatives = alternatives.branch.length > 0 || alternatives.local.length > 0

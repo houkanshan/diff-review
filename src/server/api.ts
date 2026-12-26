@@ -51,6 +51,7 @@ import { openFileInEditor } from './editor.js'
 import {
   currentFilePathsFromPatch,
   getRepositoryInfo,
+  getRepositoryStack,
   readSnapshotFile,
   resolveCommitSpan,
   resolveSelectedSpan,
@@ -240,6 +241,12 @@ export class ApiHandler {
     if (method === 'GET' && url.pathname === '/api/repository') {
       const repositoryPath = requiredQuery(url, 'path')
       sendJson(response, 200, await getRepositoryInfo(repositoryPath))
+      return
+    }
+
+    if (method === 'GET' && url.pathname === '/api/repository/stack') {
+      const stack = await getRepositoryStack(requiredQuery(url, 'path'), url.searchParams.get('parent'))
+      sendJson(response, 200, { stack })
       return
     }
 
@@ -579,6 +586,8 @@ export class ApiHandler {
         resolved.fingerprint =
           this.store.getResolvedReview(id).fingerprint
           ?? await computeReviewFingerprint(session.repositoryRoot, session.target)
+        // A selected span of commits does not change what the review as a whole compares.
+        resolved.effectiveTarget = session.effectiveTarget
       }
       const updated = this.store.updateResolvedReview(id, resolved, input.start, input.end)
       this.emitSessionUpdate(id)
@@ -616,6 +625,8 @@ export class ApiHandler {
         resolved.fingerprint =
           this.store.getResolvedReview(id).fingerprint
           ?? await computeReviewFingerprint(session.repositoryRoot, session.target)
+        // A selected span of commits does not change what the review as a whole compares.
+        resolved.effectiveTarget = session.effectiveTarget
       }
       const updated = this.store.updateResolvedReview(
         id,
@@ -788,7 +799,7 @@ export class ApiHandler {
     if (method === 'POST' && fileStageMatch != null) {
       const sessionId = fileStageMatch[1] ?? ''
       const session = this.store.getSession(sessionId)
-      if (!targetSupportsStaging(session.target)) {
+      if (!targetSupportsStaging(session.effectiveTarget)) {
         throw new AppError(
           'INVALID_REVIEW_TARGET',
           'Files can only be added from reviews with working tree changes',
@@ -1109,7 +1120,9 @@ export class ApiHandler {
     resolved: Awaited<ReturnType<typeof resolveTarget>>,
     ignoreWhitespace: boolean,
   ): ReviewSession {
+    // An automatic review must keep its own target, or reopening it would no longer choose again.
     if (
+      target.kind !== 'auto' &&
       resolved.oldSnapshot.kind === 'commit' &&
       resolved.newSnapshot.kind === 'commit'
     ) {
@@ -1388,6 +1401,11 @@ function parseTarget(value: unknown): ReviewTarget {
   const object = expectObject(value)
   const kind = expectString(object.kind, 'target.kind')
   switch (kind) {
+    case 'auto':
+    case 'stack-worktree': {
+      if (object.parent === undefined) return { kind }
+      return { kind, parent: expectString(object.parent, 'target.parent') }
+    }
     case 'worktree':
     case 'branch-worktree':
     case 'unstaged':

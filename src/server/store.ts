@@ -1136,6 +1136,7 @@ export class ReviewStore {
       repositoryRoot: row.repository_root,
       repositoryName: row.repository_name,
       target: JSON.parse(row.target_json) as ReviewTarget,
+      effectiveTarget: resolved.effectiveTarget ?? JSON.parse(row.target_json) as ReviewTarget,
       targetLabel: row.target_label,
       gitCommand: row.git_command,
       patch: row.patch,

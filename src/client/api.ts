@@ -27,6 +27,7 @@ import type {
   UpdatePullRequestReviewerInput,
   JevFileOrderResponse,
   RepositoryInfo,
+  RepositoryStack,
   ReviewSession,
   SessionFreshness,
   SessionAnnotation,
@@ -62,6 +63,17 @@ export function getRepositoryInfo(repositoryPath: string): Promise<RepositoryInf
   return request(`/api/repository?path=${encodeURIComponent(repositoryPath)}`, {
     timeoutMs: BOOTSTRAP_TIMEOUT_MS,
   })
+}
+
+export async function getRepositoryStack(
+  repositoryPath: string,
+  parent: string | null,
+): Promise<RepositoryStack | null> {
+  const query = new URLSearchParams({ path: repositoryPath, ...(parent == null ? {} : { parent }) })
+  const { stack } = await request<{ stack: RepositoryStack | null }>(`/api/repository/stack?${query}`, {
+    timeoutMs: BOOTSTRAP_TIMEOUT_MS,
+  })
+  return stack
 }
 
 export function getPullRequests(

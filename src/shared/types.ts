@@ -49,6 +49,10 @@ export type AnnotationIntent = 'annotation' | 'review-comment'
 
 
 export type ReviewTarget =
+  /** Chosen again on every refresh: the stack layer, else local changes, else the branch's commits. */
+  | { kind: 'auto'; parent?: string }
+  /** From the commit where a stacked branch left its parent to the working tree. */
+  | { kind: 'stack-worktree'; parent?: string }
   | { kind: 'worktree' }
   | { kind: 'branch-worktree' }
   | { kind: 'unstaged' }
@@ -60,8 +64,10 @@ export function targetSupportsStaging(target: ReviewTarget): boolean {
   switch (target.kind) {
     case 'worktree':
     case 'branch-worktree':
+    case 'stack-worktree':
     case 'unstaged':
       return true
+    case 'auto':
     case 'staged':
     case 'range':
     case 'pr':
@@ -108,6 +114,10 @@ export function reviewTargetForRepositorySwitch(
       }
       return target
     }
+    case 'auto':
+    case 'stack-worktree':
+      // A parent name belongs to the source repository.
+      return { kind: target.kind }
     case 'worktree':
     case 'branch-worktree':
     case 'unstaged':
@@ -243,6 +253,8 @@ export interface ReviewSession {
   repositoryRoot: string
   repositoryName: string
   target: ReviewTarget
+  /** What `auto` resolved to; equals `target` for every other kind. */
+  effectiveTarget: ReviewTarget
   targetLabel: string
   gitCommand: string
   patch: string
@@ -268,6 +280,23 @@ export interface RepositoryInfo {
   branch: string | null
   defaultBranchRef: string | null
   branchRange: string | null
+}
+
+export interface StackLayerStats {
+  additions: number
+  deletions: number
+}
+
+/** The layers of the checked-out stacked branch. */
+export interface RepositoryStack {
+  parent: string
+  base: string
+  trunk: string
+  defaultBranchRef: string
+  below: StackLayerStats
+  /** These two include uncommitted and untracked files. */
+  branch: StackLayerStats
+  both: StackLayerStats
 }
 
 export type PullRequestListView = 'open' | 'additional-review' | 'merged'
