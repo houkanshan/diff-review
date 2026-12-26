@@ -3051,6 +3051,12 @@ body.resizing-panels * {
   cursor: pointer;
 }
 
+.difftastic-file-title > .file-collapse-button {
+  align-self: center;
+  /* Keep the text line's height, so the icon centers on the file name. */
+  margin-block: -2px;
+}
+
 .difftastic-file-title {
   min-width: 0;
   display: flex;
@@ -4203,6 +4209,23 @@ body.resizing-panels * {
   width: 13px;
   height: 13px;
   transition: transform 120ms ease;
+}
+
+.file-header-prefix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Leads the header, so its icon lines up with the header's own padding. */
+.file-collapse-button {
+  margin-left: -4px;
+  color: var(--text-soft);
+}
+
+.file-collapse-button svg {
+  width: 15px;
+  height: 15px;
 }
 
 .file-collapse-button[aria-expanded='false'] svg {

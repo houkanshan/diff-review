@@ -29,7 +29,7 @@ function props(): ComponentProps<typeof NarrativeDiffView> {
     onSelectionChange: vi.fn(), onSelectionEnd: vi.fn(), onVisibleFileChange: vi.fn(), onPostRender: vi.fn(),
     renderOverview: (group) => <h2>{group.section?.prefix}</h2>,
     renderSectionBar: () => null,
-    renderHeaderFilenameSuffix: vi.fn(), renderHeaderMetadata: vi.fn(), renderAnnotation: vi.fn(),
+    renderHeaderPrefix: vi.fn(), renderHeaderFilenameSuffix: vi.fn(), renderHeaderMetadata: vi.fn(), renderAnnotation: vi.fn(),
   }
 }
 beforeEach(() => captured.splice(0))
@@ -45,6 +45,8 @@ describe('narrative Pierre rendering', () => {
     expect(captured[0].fileDiff).toBe(file)
     expect(captured[0].options).toMatchObject({ collapsed: true, stickyHeader: true, diffStyle: 'split' })
     expect(captured[0].lineAnnotations).toBe(input.items[0].annotations)
+    captured[0].renderHeaderPrefix?.(file)
+    expect(input.renderHeaderPrefix).toHaveBeenCalledWith(input.items[0])
     captured[0].renderHeaderMetadata?.(file)
     expect(input.renderHeaderMetadata).toHaveBeenCalledWith(input.items[0])
   })

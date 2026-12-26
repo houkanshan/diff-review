@@ -54,7 +54,7 @@ describe('narrative navigation during in-place hydration', () => {
       items: [{ type: 'diff', id: file.name, fileDiff: file, collapsed: false }],
       options: {}, selection: null,
       onSelectionChange: vi.fn(), onSelectionEnd: vi.fn(), onVisibleFileChange: vi.fn(), onPostRender: vi.fn(),
-      renderOverview: () => null, renderSectionBar: () => null, renderHeaderFilenameSuffix: () => null,
+      renderOverview: () => null, renderSectionBar: () => null, renderHeaderPrefix: () => null, renderHeaderFilenameSuffix: () => null,
       renderHeaderMetadata: () => null, renderAnnotation: () => null,
     }
     renderToStaticMarkup(<NarrativeDiffView {...input} />)

@@ -5,7 +5,6 @@ import { Checkbox } from '@base-ui/react/checkbox'
 import { Tooltip } from '@base-ui/react/tooltip'
 import {
   Check as CheckIcon,
-  ChevronDown as ChevronIcon,
   Copy as CopyIcon,
 } from 'lucide-react'
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -19,6 +18,7 @@ import {
   placeDifftasticAnnotations,
   visibleAnnotationsForFile,
 } from './annotationComposer'
+import { FileCollapseButton } from './FileCollapseButton'
 import type { NarrativeGroup } from './reviewFileGroups'
 import { SectionStickyBar, sectionBarHeight } from './SectionStickyBar'
 import { highlightFileLines, syntaxLanguageFor } from './syntaxHighlight'
@@ -334,6 +334,7 @@ function DifftasticFile({
     >
       <header className="difftastic-file-header" data-diffs-header="default">
         <div className="difftastic-file-title">
+          <FileCollapseButton filePath={file.name} collapsed={collapsed} onToggle={onToggleCollapsed} />
           <span className="difftastic-file-name">{file.name}</span>
           {file.prevName != null && file.prevName !== file.name && (
             <span className="difftastic-file-prev">{file.prevName}</span>
@@ -348,14 +349,6 @@ function DifftasticFile({
           onClick={(event) => event.stopPropagation()}
         >
           <CopyFileButton filePath={file.name} />
-          <button
-            className="file-collapse-button"
-            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${file.name}`}
-            aria-expanded={!collapsed}
-            onClick={onToggleCollapsed}
-          >
-            <ChevronIcon />
-          </button>
           <ViewedToggle viewed={viewed} onChange={onSetViewed} />
         </div>
       </header>

@@ -124,6 +124,7 @@ import { readStoredValue, writeStoredValue } from './browserStorage'
 import { sectionBarHeight, sectionLead } from './SectionStickyBar'
 import { difftasticScrollLocator, domFileTops, pierreScrollLocator, useDiffScrollMemory } from './useDiffScrollMemory'
 import type { DiffScrollLocator } from './diffScrollMemory'
+import { FileCollapseButton } from './FileCollapseButton'
 import { NarrativeDiffView, revealNarrativeLine, type NarrativeDiffViewHandle } from './NarrativeDiffView'
 import { issueReferenceKey, parseIssueReferenceUrl, remarkIssueReferences } from '../shared/markdown'
 import {
@@ -209,7 +210,7 @@ import {
   annotationEditCaretOffset,
   hasNonCollapsedSelectionIn,
 } from './annotationCaret'
-import { storedEditor, storeEditor } from './editor'
+import { storedEditor, storeEditor, fileIdFromDiffsContainer } from './editor'
 import { DifftasticView, scrollDifftasticTarget } from './DifftasticView'
 import { OpenInEditorButton } from './OpenInEditorButton'
 import { ShortcutTooltip } from './ShortcutTooltip'
@@ -1667,6 +1668,19 @@ function ReviewWorkspace({
     () => session.unstagedPaths == null ? null : new Set(session.unstagedPaths),
     [session.unstagedPaths],
   )
+  const renderHeaderPrefix = useCallback((item: CodeViewItem<ReviewLineAnnotation>) => {
+    // Sections show their label in the overview instead of in the file header.
+    const group = showGroups && !narrativeMode
+      ? narrativeGroups.find((candidate) => candidate.files[0]?.name === item.id)
+      : undefined
+    return (
+      <div className="file-header-prefix">
+        <FileHeaderCollapse filePath={item.id} onToggleCollapsed={setFileCollapsed} />
+        {group != null && <span className="default-group-label">{group.label}</span>}
+      </div>
+    )
+  }, [narrativeGroups, narrativeMode, setFileCollapsed, showGroups])
+
   const renderHeaderFilenameSuffix = useCallback((item: CodeViewItem<ReviewLineAnnotation>) => (
     <FileCopyButton filePath={item.id} />
   ), [])
@@ -1675,11 +1689,10 @@ function ReviewWorkspace({
     <FileHeaderControls
       filePath={item.id}
       stagingEnabled={stagingEnabled && (unstagedPathSet == null || unstagedPathSet.has(item.id))}
-      onToggleCollapsed={setFileCollapsed}
       onAdd={addFile}
       onSetViewed={setViewed}
     />
-  ), [addFile, setFileCollapsed, setViewed, stagingEnabled, unstagedPathSet])
+  ), [addFile, setViewed, stagingEnabled, unstagedPathSet])
 
   const handleComposerSubmitted = useCallback(async () => {
     closeComposer()
@@ -2681,6 +2694,7 @@ function ReviewWorkspace({
                   onSearchNavigate={diffNavigated}
                   renderOverview={renderNarrativeOverview}
                   renderSectionBar={renderSectionBar}
+                  renderHeaderPrefix={renderHeaderPrefix}
                   renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
                   renderHeaderMetadata={renderHeaderMetadata}
                   renderAnnotation={renderAnnotation}
@@ -2698,10 +2712,7 @@ function ReviewWorkspace({
                       setActiveFilePath((current) => current === next ? current : next)
                     }
                   }}
-                  renderHeaderPrefix={showGroups ? (item) => {
-                    const group = narrativeGroups.find(group => group.files[0]?.name === item.id)
-                    return group ? <span className="default-group-label">{group.label}</span> : null
-                  } : undefined}
+                  renderHeaderPrefix={renderHeaderPrefix}
                   renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
                   renderHeaderMetadata={renderHeaderMetadata}
                   renderAnnotation={(...args) => renderAnnotation(args[0])}
@@ -5705,20 +5716,31 @@ function FileCopyButton({ filePath }: { filePath: string }) {
     </button>
   )
 }
+function FileHeaderCollapse({ filePath, onToggleCollapsed }: {
+  filePath: string
+  onToggleCollapsed(filePath: string, collapsed: boolean): void
+}) {
+  const collapsed = useAtomValue(fileCollapsedAtom(filePath))
+  return (
+    <FileCollapseButton
+      filePath={filePath}
+      collapsed={collapsed}
+      onToggle={() => onToggleCollapsed(filePath, !collapsed)}
+    />
+  )
+}
+
 function FileHeaderControls({
   filePath,
   stagingEnabled,
-  onToggleCollapsed,
   onAdd,
   onSetViewed,
 }: {
   filePath: string
   stagingEnabled: boolean
-  onToggleCollapsed(filePath: string, collapsed: boolean): void
   onAdd(filePath: string): Promise<void>
   onSetViewed(filePath: string, viewed: boolean): Promise<void>
 }) {
-  const collapsed = useAtomValue(fileCollapsedAtom(filePath))
   const viewed = useAtomValue(fileViewedAtom(filePath))
   return (
     <div
@@ -5726,17 +5748,6 @@ function FileHeaderControls({
       data-file-id={filePath}
       onClick={(event) => event.stopPropagation()}
     >
-      <button
-        className="file-collapse-button"
-        aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${filePath}`}
-        aria-expanded={!collapsed}
-        onClick={(event) => {
-          event.stopPropagation()
-          onToggleCollapsed(filePath, !collapsed)
-        }}
-      >
-        <ChevronIcon />
-      </button>
       {stagingEnabled && (
         <FileStageButton filePath={filePath} onAdd={() => onAdd(filePath)} />
       )}
@@ -7161,14 +7172,6 @@ function fileHeaderIdFromEvent(event: MouseEvent): string | null {
   )
   if (!clickedHeader) return null
   return fileIdFromEvent(event) ?? fileIdFromDiffsContainer(path)
-}
-
-function fileIdFromDiffsContainer(path: readonly EventTarget[]): string | null {
-  const container = path.find(
-    (target) => target instanceof HTMLElement && target.tagName === 'DIFFS-CONTAINER',
-  )
-  if (!(container instanceof HTMLElement)) return null
-  return container.querySelector('[data-file-id]')?.getAttribute('data-file-id') ?? null
 }
 
 function fileIdFromEvent(event: MouseEvent): string | null {
