@@ -3425,7 +3425,6 @@ function squashMergeBlockedReason(
   currentRevision: boolean,
 ): string | null {
   if (!currentRevision) return 'Switch to the current revision before merging'
-  if (details.isDraft) return 'Draft pull requests cannot be merged'
   if (details.mergeable === 'CONFLICTING') return 'Resolve merge conflicts before merging'
   return null
 }
@@ -3478,6 +3477,8 @@ function PullRequestViewHeader({
     setMergeBusy(true)
     setMergeError(null)
     try {
+      // If the merge then fails, the pull request stays ready and a retry only merges.
+      if (details.isDraft) await onSetDraft(false)
       await onSquashMerge()
       setMergeOpen(false)
     } catch (caught) {
@@ -3540,7 +3541,7 @@ function PullRequestViewHeader({
           <button
             type="button"
             className="pr-draft-button"
-            disabled={draftBusy}
+            disabled={draftBusy || mergeBusy}
             aria-pressed={details.isDraft}
             onClick={() => void setDraft(!details.isDraft)}
           >
@@ -3560,16 +3561,18 @@ function PullRequestViewHeader({
             <Popover.Trigger
               type="button"
               className={`squash-merge-button${mergeBlockedReason != null ? ' is-blocked' : ''}`}
-              disabled={mergeBusy}
+              disabled={mergeBusy || draftBusy}
               title={mergeBlockedReason ?? undefined}
             >
               <MergeIcon />
-              {mergeBusy ? 'Merging…' : 'Squash & merge'}
+              {mergeBusy ? 'Merging…' : details.isDraft ? 'Ready & merge' : 'Squash & merge'}
             </Popover.Trigger>
             <HostPortal portal={Popover.Portal}>
               <Popover.Positioner className="popup-positioner" sideOffset={8} align="end">
                 <Popover.Popup className="submit-review-popover squash-merge-popover">
-                  <Popover.Title>Squash and merge #{details.number}?</Popover.Title>
+                  <Popover.Title>
+                    {details.isDraft ? 'Mark as ready and squash merge' : 'Squash and merge'} #{details.number}?
+                  </Popover.Title>
                   <p>This cannot be undone.</p>
                   {(mergeBlockedReason ?? mergeError) != null && (
                     <p className="submit-review-error" role="alert">
@@ -3589,7 +3592,7 @@ function PullRequestViewHeader({
                       disabled={mergeBusy || mergeBlockedReason != null}
                       onClick={() => void squashMerge()}
                     >
-                      {mergeBusy ? 'Merging…' : 'Confirm squash & merge'}
+                      {mergeBusy ? 'Merging…' : details.isDraft ? 'Confirm ready & merge' : 'Confirm squash & merge'}
                     </button>
                   </footer>
                 </Popover.Popup>
