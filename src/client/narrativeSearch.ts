@@ -1,3 +1,4 @@
+import { SECTION_BAR_HEIGHT } from './SectionStickyBar'
 import { MAX_SEARCH_MATCHES, type FileDiffMetadata, type HunkExpansionRegion, type SelectionSide, type VirtualizedFileDiff } from '@pierre/diffs'
 import {
   SearchHighlighter,
@@ -257,5 +258,5 @@ export class NarrativeSearch {
   }
 }
 
-/** Lines under a file's sticky header are covered, so they do not count as visible. */
-const STICKY_HEADER_HEIGHT = 48
+/** Lines under the section bar and a file's sticky header are covered, so they do not count as visible. */
+const STICKY_HEADER_HEIGHT = SECTION_BAR_HEIGHT + 48

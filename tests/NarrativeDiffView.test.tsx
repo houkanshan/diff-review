@@ -28,6 +28,7 @@ function props(): ComponentProps<typeof NarrativeDiffView> {
     selection: null,
     onSelectionChange: vi.fn(), onSelectionEnd: vi.fn(), onVisibleFileChange: vi.fn(), onPostRender: vi.fn(),
     renderOverview: (group) => <h2>{group.section?.prefix}</h2>,
+    renderSectionBar: () => null,
     renderHeaderFilenameSuffix: vi.fn(), renderHeaderMetadata: vi.fn(), renderAnnotation: vi.fn(),
   }
 }
@@ -37,7 +38,7 @@ describe('narrative Pierre rendering', () => {
   it('interleaves real files and empty overviews in one continuous scroll root', () => {
     const input = props()
     const html = renderToStaticMarkup(<NarrativeDiffView {...input} />)
-    expect(html.match(/class="diff-view"/g)).toHaveLength(1)
+    expect(html.match(/class="diff-view has-section-bar"/g)).toHaveLength(1)
     expect(html.indexOf('FIRST')).toBeLessThan(html.indexOf('data-narrative-file="a.ts"'))
     expect(html.indexOf('data-narrative-file="a.ts"')).toBeLessThan(html.indexOf('EMPTY'))
     expect(captured).toHaveLength(1)

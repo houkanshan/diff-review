@@ -20,6 +20,7 @@ import {
   visibleAnnotationsForFile,
 } from './annotationComposer'
 import type { NarrativeGroup } from './reviewFileGroups'
+import { SectionStickyBar, sectionBarHeight } from './SectionStickyBar'
 import { highlightFileLines, syntaxLanguageFor } from './syntaxHighlight'
 import { ShortcutTooltip } from './ShortcutTooltip'
 import { writeClipboardText } from './clipboard'
@@ -67,15 +68,16 @@ export function scrollDifftasticTarget(
   )
   if (file == null) return false
   const ready = file.dataset.dftReady === 'true'
+  const fileOffset = sectionBarHeight(scroller) || 8
   const node = target == null ? file : resolveDifftasticLine(file, target)
   if (target != null && node == null && !ready) {
-    snapDifftasticScroll(scroller, file, 8)
+    snapDifftasticScroll(scroller, file, fileOffset)
     return false
   }
   const focus = node ?? file
   const offset = target != null && node != null
     ? Math.max(0, (scroller.clientHeight - focus.getBoundingClientRect().height) / 2)
-    : 8
+    : fileOffset
   snapDifftasticScroll(scroller, focus, offset)
   if (!ready) return false
   const aligned =
@@ -131,6 +133,7 @@ type DifftasticViewProps = {
   session: ReviewSession
   narrativeGroups: NarrativeGroup<FileDiffMetadata>[]
   renderOverview?(group: NarrativeGroup<FileDiffMetadata>): ReactNode
+  renderSectionBar(group: NarrativeGroup<FileDiffMetadata>): ReactNode
   layout: 'unified' | 'split'
   resolvedTheme: 'light' | 'dark'
   hoveredAnnotationId: string | null
@@ -193,6 +196,7 @@ function DifftasticFiles({
   session,
   narrativeGroups,
   renderOverview,
+  renderSectionBar,
   layout,
   resolvedTheme,
   hoveredAnnotationId,
@@ -221,7 +225,7 @@ function DifftasticFiles({
     >
     <div
       ref={onScrollerChange}
-      className="diff-view difftastic-view"
+      className={`diff-view difftastic-view${renderOverview == null ? '' : ' has-section-bar'}`}
       onPointerOver={(event) => {
         const gutter = gutterFromTarget(event.target, event.currentTarget)
         if (gutter != null) setGutterHint(gutter)
@@ -243,6 +247,7 @@ function DifftasticFiles({
         if (next != null) onVisibleFileChange?.(next)
       }}
     >
+      {renderOverview != null && <SectionStickyBar groups={narrativeGroups}>{renderSectionBar}</SectionStickyBar>}
       {narrativeGroups.flatMap((group) => [
         <Fragment key={`section:${group.key}`}>
           {renderOverview?.(group)}
@@ -943,7 +948,7 @@ function useNearViewport(target: { current: HTMLElement | null }, enabled: boole
 }
 
 function fileIdAtDifftasticScroll(scroller: HTMLElement): string | null {
-  const marker = scroller.getBoundingClientRect().top + 24
+  const marker = scroller.getBoundingClientRect().top + sectionBarHeight(scroller) + 24
   let current: string | null = null
   const files = scroller.querySelectorAll<HTMLElement>('article[data-file-id]')
   for (const node of files) {

@@ -121,6 +121,7 @@ import type { RevealTarget } from './revealChannel'
 import { ChatSendContext, useChatSend, useChatSendContext, type ChatSend } from './ChatSend'
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
+import { sectionBarHeight, sectionLead } from './SectionStickyBar'
 import { difftasticScrollLocator, domFileTops, pierreScrollLocator, useDiffScrollMemory } from './useDiffScrollMemory'
 import type { DiffScrollLocator } from './diffScrollMemory'
 import { NarrativeDiffView, revealNarrativeLine, type NarrativeDiffViewHandle } from './NarrativeDiffView'
@@ -1547,6 +1548,7 @@ function ReviewWorkspace({
       unsafeCSS: [
         '[data-diffs-header="default"] { cursor: pointer; }',
         '[data-code] { scrollbar-gutter: auto; }',
+        '[data-diffs-header][data-sticky] { top: var(--section-bar-height, 0px); }',
         '[data-review-hover] { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--blue) 50%, transparent); background-image: linear-gradient(color-mix(in srgb, var(--blue) 8%, transparent), color-mix(in srgb, var(--blue) 8%, transparent)); }',
       ].join(' '),
     }),
@@ -2263,16 +2265,14 @@ function ReviewWorkspace({
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
     <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? group.key}>
-      <div className="narrative-overview-header">
-        <div className="narrative-overview-title">
-          <h2>{group.label}</h2>
-          <SectionStatsLabel files={group.files} />
-        </div>
-        <SectionFoldButton
-          paths={group.files.map((file) => file.name)}
-          collapsedFiles={collapsedFiles}
-          onSetCollapsed={setFilesCollapsed}
-        />
+      <SectionFoldButton
+        paths={group.files.map((file) => file.name)}
+        collapsedFiles={collapsedFiles}
+        onSetCollapsed={setFilesCollapsed}
+      />
+      <div className="narrative-overview-title">
+        <h2>{group.label}</h2>
+        <SectionStatsLabel files={group.files} />
       </div>
       {group.section != null && <MarkdownBody body={group.section.body} issueReferences={[]} />}
       {group.references.length > 0 && (
@@ -2287,6 +2287,44 @@ function ReviewWorkspace({
         </ul>
       )}
     </section>
+  )
+
+  const scrollToSectionOverview = (group: NarrativeGroup<FileDiffMetadata>) => {
+    const overview = [...diffScroller?.querySelectorAll<HTMLElement>('.narrative-overview') ?? []]
+      .find((node) => node.dataset.sectionPrefix === (group.section?.prefix ?? group.key))
+    if (diffScroller == null || overview == null) return
+    diffNavigated()
+    diffScroller.scrollTop += overview.getBoundingClientRect().top - diffScroller.getBoundingClientRect().top
+  }
+
+  const renderSectionBar = (group: NarrativeGroup<FileDiffMetadata>) => (
+    <>
+      <button
+        type="button"
+        className="section-sticky-title"
+        title="Go to section overview"
+        onClick={() => scrollToSectionOverview(group)}
+      >
+        <strong>{group.label}</strong>
+        <SectionStatsLabel files={group.files} />
+        {group.section != null && (
+          <span className="section-sticky-lead">
+            <Markdown skipHtml unwrapDisallowed allowedElements={['strong', 'em', 'code', 'del']} remarkPlugins={[remarkGfm]}>
+              {sectionLead(group.section.body)}
+            </Markdown>
+          </span>
+        )}
+      </button>
+      <SectionFoldButton
+        paths={group.files.map((file) => file.name)}
+        collapsedFiles={collapsedFiles}
+        onSetCollapsed={(paths, collapsed) => {
+          // Otherwise the files shrink away above the viewport and the reader lands in another section.
+          if (collapsed) scrollToSectionOverview(group)
+          setFilesCollapsed(paths, collapsed)
+        }}
+      />
+    </>
   )
 
   const workspaceStyle = {
@@ -2613,6 +2651,7 @@ function ReviewWorkspace({
                 session={session}
                 narrativeGroups={narrativeGroups}
                 renderOverview={showGroups ? renderNarrativeOverview : undefined}
+                renderSectionBar={renderSectionBar}
                 layout={layout}
                 resolvedTheme={resolvedTheme}
                 hoveredAnnotationId={hoveredAnnotationId}
@@ -2641,6 +2680,7 @@ function ReviewWorkspace({
                   onPostRender={handleNarrativePostRender}
                   onSearchNavigate={diffNavigated}
                   renderOverview={renderNarrativeOverview}
+                  renderSectionBar={renderSectionBar}
                   renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
                   renderHeaderMetadata={renderHeaderMetadata}
                   renderAnnotation={renderAnnotation}
@@ -7242,7 +7282,7 @@ function revealFileHeaderInViewport(workspace: HTMLElement | null, filePath: str
   if (header == null) return
   const scrollerRect = scroller.getBoundingClientRect()
   const headerRect = header.getBoundingClientRect()
-  const inViewport = headerRect.bottom > scrollerRect.top && headerRect.top < scrollerRect.bottom
+  const inViewport = headerRect.bottom > scrollerRect.top + sectionBarHeight(scroller) && headerRect.top < scrollerRect.bottom
   if (inViewport) return
   header.scrollIntoView({ block: 'nearest', behavior: 'instant' })
 }
