@@ -90,3 +90,43 @@ index 4d5890d2f1f38d8ba4364be6b330ee8dc1277153..a294ef97f3b73710617bb41d9a49db14
  const DIFFS_DEVELOPMENT_BUILD = (() => {
  	try {
  		return process.env.NODE_ENV === "development";
+diff --git a/dist/search/host.d.ts b/dist/search/host.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a534461b9ddf797bce4f8fb204fa34c7f85ee523
+--- /dev/null
++++ b/dist/search/host.d.ts
+@@ -0,0 +1,6 @@
++export { resolveSearchShortcut } from "../editor/command.js";
++export { iterateOverDiff } from "../utils/iterateOverDiff.js";
++export { type CodeViewItemSearchMatches, type CodeViewSearchLine, type CodeViewSearchMatch, areCodeViewSearchMatchesEqual, collectCodeViewLineMatches, groupCodeViewSearchMatchesByItem } from "./codeViewSearch.js";
++export { revealMatchHorizontally } from "./revealMatchHorizontally.js";
++export { SearchHighlighter } from "./SearchHighlighter.js";
++export { SearchPanelWidget } from "./SearchPanelWidget.js";
+diff --git a/dist/search/host.js b/dist/search/host.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dbaca55f970deea7e1ed2f41ceed086f970214e
+--- /dev/null
++++ b/dist/search/host.js
+@@ -0,0 +1,7 @@
++// Diff Review patch: the parts of CodeView search that another diff host needs.
++export { resolveSearchShortcut } from "../editor/command.js";
++export { iterateOverDiff } from "../utils/iterateOverDiff.js";
++export { areCodeViewSearchMatchesEqual, collectCodeViewLineMatches, groupCodeViewSearchMatchesByItem } from "./codeViewSearch.js";
++export { revealMatchHorizontally } from "./revealMatchHorizontally.js";
++export { SearchHighlighter } from "./SearchHighlighter.js";
++export { SearchPanelWidget } from "./SearchPanelWidget.js";
+diff --git a/package.json b/package.json
+index 4658e42e493e7c9b594f7ecbfcd46cc5eb0e378d..ff9bfa5a12058528ea9a8c2af28d9c1955f15ae1 100644
+--- a/package.json
++++ b/package.json
+@@ -45,6 +45,10 @@
+       "types": "./dist/react/index.d.ts",
+       "import": "./dist/react/index.js"
+     },
++    "./search-host": {
++      "types": "./dist/search/host.d.ts",
++      "import": "./dist/search/host.js"
++    },
+     "./ssr": {
+       "types": "./dist/ssr/index.d.ts",
+       "import": "./dist/ssr/index.js"

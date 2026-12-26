@@ -1,14 +1,16 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 import { FileDiff, Virtualizer, useVirtualizer, type CodeViewItem, type FileDiffOptions } from '@pierre/diffs/react'
 import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFileDiff, type CodeViewLineSelection, type FileDiff as FileDiffInstance, type FileDiffMetadata, type SelectionSide } from '@pierre/diffs'
 import type { NarrativeGroup } from './reviewFileGroups'
 import type { ReviewLineAnnotation } from './annotationComposer'
+import { NarrativeSearch } from './narrativeSearch'
 
 export interface NarrativeDiffViewHandle {
   scrollToFile(id: string): void
   scrollToAnnotation(id: string, line: number, side: SelectionSide, align?: 'start' | 'center'): void
   /** The mounted virtualized file, for line geometry; undefined while the file is outside the render window. */
   getFileLayout(id: string): VirtualizedFileDiff<ReviewLineAnnotation> | undefined
+  openSearch(): void
 }
 
 type Props = {
@@ -20,6 +22,8 @@ type Props = {
   onSelectionEnd(selection: CodeViewLineSelection): void
   onVisibleFileChange(id: string): void
   onPostRender(node: HTMLElement, id: string): void
+  /** Search is about to scroll to a match. */
+  onSearchNavigate?(): void
   renderOverview(group: NarrativeGroup<FileDiffMetadata>): ReactNode
   renderHeaderFilenameSuffix(item: CodeViewItem<ReviewLineAnnotation>): ReactNode
   renderHeaderMetadata(item: CodeViewItem<ReviewLineAnnotation>): ReactNode
@@ -56,15 +60,18 @@ export function revealNarrativeLine(
 export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(function NarrativeDiffView(props, ref) {
   const host = useRef<HTMLDivElement>(null)
   const instances = useRef(new Map<string, VirtualizedFileDiff<ReviewLineAnnotation>>())
+  const nodes = useRef(new Map<string, HTMLElement>())
+  const searchRef = useRef<NarrativeSearch | null>(null)
   const navigationFrame = useRef<number | null>(null)
   const latest = useRef(props)
   latest.current = props
   useEffect(() => () => {
     if (navigationFrame.current != null) cancelAnimationFrame(navigationFrame.current)
+    searchRef.current?.close()
   }, [])
 
   useImperativeHandle(ref, () => {
-    function navigate(id: string, target?: { line: number; side: SelectionSide; align: 'start' | 'center' }) {
+    function navigate(id: string, target?: { line: number; side: SelectionSide; align: 'start' | 'center'; expand?: boolean }) {
       if (navigationFrame.current != null) cancelAnimationFrame(navigationFrame.current)
       let attempts = 0
       let expandedDiff: FileDiffMetadata | undefined
@@ -83,7 +90,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
           if (instance != null && !instance.options.collapsed) {
             if (expandedDiff !== instance.fileDiff) {
               expandedDiff = instance.fileDiff
-              waitingForContents = revealNarrativeLine(instance, target.line, target.side) && instance.fileDiff?.isPartial === true
+              waitingForContents = target.expand !== false && revealNarrativeLine(instance, target.line, target.side) && instance.fileDiff?.isPartial === true
             } else if (!waitingForContents || instance.fileDiff?.isPartial !== true) {
               // Pierre can hydrate the same metadata object between frames.
               const position = instance.getLinePosition(target.line, target.side)
@@ -101,15 +108,37 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
       }
       navigationFrame.current = requestAnimationFrame(tick)
     }
+    const search = searchRef.current ??= new NarrativeSearch({
+      files: () => {
+        const { groups, items } = latest.current
+        const byId = new Map(items.map((item) => [item.id, item]))
+        return groups.flatMap((group) => group.files).flatMap((file) => {
+          const item = byId.get(file.name)
+          return item?.type === 'diff' ? [{ id: item.id, fileDiff: item.fileDiff, collapsed: item.collapsed === true }] : []
+        })
+      },
+      options: () => latest.current.options,
+      instance: (id) => instances.current.get(id),
+      node: (id) => nodes.current.get(id),
+      scroller: () => host.current?.querySelector<HTMLElement>('.diff-view') ?? null,
+      panelAnchor: () => host.current?.querySelector<HTMLElement>('.narrative-search-anchor') ?? null,
+      scrollToLine: (id, line, side) => {
+        latest.current.onSearchNavigate?.()
+        // Matches are only found in lines already shown, so there is no context to expand.
+        navigate(id, { line, side, align: 'center', expand: false })
+      },
+    })
     return {
       scrollToFile: (id) => navigate(id),
       scrollToAnnotation: (id, line, side, align = 'center') => navigate(id, { line, side, align }),
       getFileLayout: (id) => instances.current.get(id),
+      openSearch: () => search.open(),
     }
   }, [])
 
   // One flat keyed sibling list: moving a file between sections never remounts it.
   const byId = useMemo(() => new Map(props.items.map((item) => [item.id, item])), [props.items])
+  useEffect(() => { searchRef.current?.refresh() }, [props.groups, props.items, props.options])
   const cancelNavigation = () => {
     if (navigationFrame.current != null) cancelAnimationFrame(navigationFrame.current)
     navigationFrame.current = null
@@ -117,6 +146,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
   return <div ref={host} className="narrative-diff-host"
     onWheelCapture={cancelNavigation}
     onPointerDownCapture={cancelNavigation}
+    onKeyDownCapture={(event) => searchRef.current?.handleKeyDown(event.nativeEvent)}
     onScrollCapture={(event) => {
     if (!(event.target instanceof HTMLElement) || !event.target.classList.contains('diff-view')) return
     const scroller = event.target
@@ -130,6 +160,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
     }
     if (visible?.dataset.narrativeFile != null) latest.current.onVisibleFileChange(visible.dataset.narrativeFile)
   }}>
+    <div className="narrative-search"><div className="narrative-search-anchor" /></div>
     <Virtualizer className="diff-view">
       <VirtualizerLayout groups={props.groups} options={props.options} />
       {props.groups.flatMap((group) => [
@@ -137,7 +168,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
         ...group.files.flatMap((file) => {
           const item = byId.get(file.name)
           if (item?.type !== 'diff') return []
-          return [<NarrativeFile key={`file:${item.id}`} {...props} item={item} instances={instances.current} />]
+          return [<NarrativeFile key={`file:${item.id}`} {...props} item={item} instances={instances.current} nodes={nodes.current} searchRef={searchRef} />]
         }),
       ])}
     </Virtualizer>
@@ -152,9 +183,11 @@ function VirtualizerLayout({ groups, options }: Pick<Props, 'groups' | 'options'
 
 const FILE_METRICS = { ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight: 16 }
 
-function NarrativeFile({ item, instances, ...props }: Props & {
+function NarrativeFile({ item, instances, nodes, searchRef, ...props }: Props & {
   item: Extract<CodeViewItem<ReviewLineAnnotation>, { type: 'diff' }>
   instances: Map<string, VirtualizedFileDiff<ReviewLineAnnotation>>
+  nodes: Map<string, HTMLElement>
+  searchRef: RefObject<NarrativeSearch | null>
 }) {
   const latest = useRef(props)
   latest.current = props
@@ -170,13 +203,20 @@ function NarrativeFile({ item, instances, ...props }: Props & {
     },
     onPostRender: (node, instance, phase) => {
       if (phase === 'unmount') {
-        if (instances.get(item.id) === instance) instances.delete(item.id)
+        if (instances.get(item.id) === instance) {
+          instances.delete(item.id)
+          nodes.delete(item.id)
+        }
         return
       }
-      if (instance instanceof VirtualizedFileDiff) instances.set(item.id, instance)
+      if (instance instanceof VirtualizedFileDiff) {
+        instances.set(item.id, instance)
+        nodes.set(item.id, node)
+      }
       props.onPostRender(node, item.id)
+      searchRef.current?.fileRendered(item.id)
     },
-  }), [item.id, item.collapsed, props.options, props.onSelectionChange, props.onSelectionEnd, props.onPostRender, instances])
+  }), [item.id, item.collapsed, props.options, props.onSelectionChange, props.onSelectionEnd, props.onPostRender, instances, nodes, searchRef])
   return <article data-file-id={item.id} data-narrative-file={item.id}>
     <FileDiff<ReviewLineAnnotation>
       fileDiff={item.fileDiff}
