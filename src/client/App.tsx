@@ -1785,19 +1785,20 @@ function ReviewWorkspace({
     }
   }, [])
 
-  // Only advertise search for a visible CodeView, not the PR overview or other renderers.
-  const codeViewActive = (pullRequest == null || pullRequestView === 'diff')
-    && renderer !== 'difftastic' && !narrativeMode && items.length > 0
+  // Only advertise search for a visible Pierre diff, not the PR overview or Difftastic.
+  const searchAvailable = (pullRequest == null || pullRequestView === 'diff')
+    && renderer !== 'difftastic' && items.length > 0
   const openSearch = useCallback(() => {
-    viewerRef.current?.openSearch({ scope: 'all' })
-  }, [])
-  useHotkey('Mod+F', openSearch, { enabled: codeViewActive, target: host.hotkeyTarget })
+    if (narrativeMode) narrativeViewerRef.current?.openSearch()
+    else viewerRef.current?.openSearch({ scope: 'all' })
+  }, [narrativeMode])
+  useHotkey('Mod+F', openSearch, { enabled: searchAvailable, target: host.hotkeyTarget })
   useEffect(() => {
-    if (!codeViewActive) return
+    if (!searchAvailable) return
     const register = host.embedded ? host.onSearchChange : setEmbedSearch
     register?.(openSearch)
     return () => register?.(null)
-  }, [codeViewActive, host.embedded, host.onSearchChange, openSearch])
+  }, [searchAvailable, host.embedded, host.onSearchChange, openSearch])
 
   useHotkey('V', () => {
     const pointer = lastPointerRef.current
@@ -2451,7 +2452,7 @@ function ReviewWorkspace({
               }}
               onThemeChange={onThemeChange}
             />
-            {codeViewActive && (
+            {searchAvailable && (
               <ShortcutTooltip label="Search diff" shortcut="⌘F">
                 <button
                   className="icon-button"
@@ -2642,6 +2643,7 @@ function ReviewWorkspace({
                   onSelectionEnd={openComposer}
                   onVisibleFileChange={setActiveFilePath}
                   onPostRender={handleNarrativePostRender}
+                  onSearchNavigate={diffNavigated}
                   renderOverview={renderNarrativeOverview}
                   renderHeaderFilenameSuffix={renderHeaderFilenameSuffix}
                   renderHeaderMetadata={renderHeaderMetadata}
@@ -3427,7 +3429,6 @@ function squashMergeBlockedReason(
   currentRevision: boolean,
 ): string | null {
   if (!currentRevision) return 'Switch to the current revision before merging'
-  if (details.isDraft) return 'Draft pull requests cannot be merged'
   if (details.mergeable === 'CONFLICTING') return 'Resolve merge conflicts before merging'
   return null
 }
@@ -3480,6 +3481,8 @@ function PullRequestViewHeader({
     setMergeBusy(true)
     setMergeError(null)
     try {
+      // If the merge then fails, the pull request stays ready and a retry only merges.
+      if (details.isDraft) await onSetDraft(false)
       await onSquashMerge()
       setMergeOpen(false)
     } catch (caught) {
@@ -3542,7 +3545,7 @@ function PullRequestViewHeader({
           <button
             type="button"
             className="pr-draft-button"
-            disabled={draftBusy}
+            disabled={draftBusy || mergeBusy}
             aria-pressed={details.isDraft}
             onClick={() => void setDraft(!details.isDraft)}
           >
@@ -3562,16 +3565,18 @@ function PullRequestViewHeader({
             <Popover.Trigger
               type="button"
               className={`squash-merge-button${mergeBlockedReason != null ? ' is-blocked' : ''}`}
-              disabled={mergeBusy}
+              disabled={mergeBusy || draftBusy}
               title={mergeBlockedReason ?? undefined}
             >
               <MergeIcon />
-              {mergeBusy ? 'Merging…' : 'Squash & merge'}
+              {mergeBusy ? 'Merging…' : details.isDraft ? 'Ready & merge' : 'Squash & merge'}
             </Popover.Trigger>
             <HostPortal portal={Popover.Portal}>
               <Popover.Positioner className="popup-positioner" sideOffset={8} align="end">
                 <Popover.Popup className="submit-review-popover squash-merge-popover">
-                  <Popover.Title>Squash and merge #{details.number}?</Popover.Title>
+                  <Popover.Title>
+                    {details.isDraft ? 'Mark as ready and squash merge' : 'Squash and merge'} #{details.number}?
+                  </Popover.Title>
                   <p>This cannot be undone.</p>
                   {(mergeBlockedReason ?? mergeError) != null && (
                     <p className="submit-review-error" role="alert">
@@ -3591,7 +3596,7 @@ function PullRequestViewHeader({
                       disabled={mergeBusy || mergeBlockedReason != null}
                       onClick={() => void squashMerge()}
                     >
-                      {mergeBusy ? 'Merging…' : 'Confirm squash & merge'}
+                      {mergeBusy ? 'Merging…' : details.isDraft ? 'Confirm ready & merge' : 'Confirm squash & merge'}
                     </button>
                   </footer>
                 </Popover.Popup>

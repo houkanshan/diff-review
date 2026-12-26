@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@pierre/diffs@1.7.0-beta.1':
-    hash: 643dec3795ce7eca51a070e2ebafd1fd12ba46e7a978b9877dea2588873610c3
+    hash: 242f41a7d414cb0d830efa42aa7c5637eacffd03b29bf32e34cf882a78a7170c
     path: patches/@pierre__diffs@1.7.0-beta.1.patch
 
 importers:
@@ -18,7 +18,7 @@ importers:
         version: 1.7.0(@types/react@19.2.18)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       '@pierre/diffs':
         specifier: 1.7.0-beta.1
-        version: 1.7.0-beta.1(patch_hash=643dec3795ce7eca51a070e2ebafd1fd12ba46e7a978b9877dea2588873610c3)(@shikijs/themes@4.4.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
+        version: 1.7.0-beta.1(patch_hash=242f41a7d414cb0d830efa42aa7c5637eacffd03b29bf32e34cf882a78a7170c)(@shikijs/themes@4.4.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)
       '@pierre/trees':
         specifier: 1.0.0-beta.6
         version: 1.0.0-beta.6(@pierre/theme@2.0.0)(@shikijs/themes@4.4.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)(shiki@4.4.3)
@@ -2072,7 +2072,7 @@ snapshots:
 
   '@oxc-project/types@0.144.0': {}
 
-  '@pierre/diffs@1.7.0-beta.1(patch_hash=643dec3795ce7eca51a070e2ebafd1fd12ba46e7a978b9877dea2588873610c3)(@shikijs/themes@4.4.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)':
+  '@pierre/diffs@1.7.0-beta.1(patch_hash=242f41a7d414cb0d830efa42aa7c5637eacffd03b29bf32e34cf882a78a7170c)(@shikijs/themes@4.4.3)(react-dom@19.2.0(react@19.2.0))(react@19.2.0)':
     dependencies:
       '@pierre/highlights': 0.4.0
       '@pierre/patches': 0.0.1
