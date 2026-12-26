@@ -75,6 +75,27 @@ test('periodic cleanup deletes only old reviews that hold nothing but a diff', a
   numbers.close()
 })
 
+test('marking a file viewed or deleting the last comment keeps an old review', async () => {
+  const viewed = createReview()
+  const cleared = createReview()
+  const { id: annotationId } = store.addAnnotation(cleared.id, {
+    filePath: 'a.ts', side: 'new', startLine: 1, endLine: 1, comment: 'Done', source: 'user',
+  })
+  createReview()
+  for (const review of [viewed, cleared]) age(review.id, 31)
+  const updatedAt = store.getSession(viewed.id).updatedAt
+
+  store.setFileViewed(viewed.id, 'a.ts', true)
+  store.deleteAnnotation(cleared.id, annotationId)
+  await new PiReviewRunner(store, () => undefined).reconcileAndCleanup()
+
+  expect(exists(viewed.id)).toBe(true)
+  expect(exists(cleared.id)).toBe(true)
+  // Clients key cached diffs by updatedAt, so using a review must not change it.
+  expect(store.getSession(viewed.id).updatedAt).toBe(updatedAt)
+  expect(store.deleteUnusedSessions(new Date(Date.now() + DAY_MS).toISOString())).toBe(2)
+})
+
 test('a failed cleanup is logged and the next interval tries again', async () => {
   vi.useFakeTimers()
   const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
