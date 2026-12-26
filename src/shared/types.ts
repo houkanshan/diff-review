@@ -197,6 +197,8 @@ export interface SetSectionInput {
 export interface SessionAnnotation {
   id: string
   shortId: string
+  /** `<shortId>@<review number>`, e.g. `RETRY-1@812`: identifies this annotation across all reviews. */
+  marker: string
   sectionPrefix?: string | null
   sessionId: string
   filePath: string
@@ -212,8 +214,37 @@ export interface SessionAnnotation {
   archivedAt: string | null
   submittedAt: string | null
   viewedAt: string | null
+  /** When this comment, as currently written, was last sent to the embedding host's chat. */
+  sentToChatAt: string | null
   createdAt: string
   updatedAt: string
+}
+
+/** What a marker refers to: the annotation, or the parent thread when the marker names a reply. */
+export interface MarkedAnnotation {
+  marker: string
+  reviewSessionId: string
+  repositoryRoot: string
+  targetLabel: string
+  /** `new:42-48`, as in comment messages. */
+  position: string
+  /** Annotated source lines, or null when they can no longer be read. */
+  code: string | null
+  annotation: SessionAnnotation
+  replies: SessionAnnotation[]
+}
+
+/** A comment message for a host's chat, and what to record as sent once the chat accepts it. */
+export interface ChatMessage {
+  message: string
+  reviewSessionId: string
+  sent: SentToChatInput
+}
+
+/** Comments are matched by text, so an edit made while sending stays unsent. */
+export interface SentToChatInput {
+  annotations: Array<{ id: string; comment: string }>
+  globalComments: Array<{ id: string; comment: string }>
 }
 
 export interface SessionGlobalComment {
@@ -222,6 +253,7 @@ export interface SessionGlobalComment {
   comment: string
   source: 'user' | 'agent'
   archivedAt: string | null
+  sentToChatAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -255,6 +287,8 @@ export type JevFileOrderResponse =
 
 export interface ReviewSession {
   id: string
+  /** Short unique number used in annotation markers. */
+  number: number
   repositoryRoot: string
   repositoryName: string
   target: ReviewTarget

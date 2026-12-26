@@ -4,11 +4,11 @@ import type { ReactNode } from 'react'
 
 const toastManager = Toast.createToastManager()
 
-export function showCopiedToast(title = 'Copied') {
+export function showCopiedToast(title = 'Copied', timeout = 1600) {
   toastManager.add({
     id: 'copied',
     title,
-    timeout: 1600,
+    timeout,
   })
 }
 

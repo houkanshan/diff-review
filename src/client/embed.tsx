@@ -7,6 +7,8 @@ import App from './App'
 import { AuthGate } from './AuthGate'
 import { configureHostConnection, type CredentialProvider } from './hostCredential'
 import { HostEnvironmentContext, type HostEnvironment } from './hostEnvironment'
+import type { ChatMessage } from '../shared/types'
+import { createRevealChannel, revealTargetFromPath, type RevealChannel } from './revealChannel'
 import { createMemoryRouter } from './router'
 import { ToastHost } from './Toasts'
 // Raw source: the scoping rewrite below matches the authored CSS, not a minified build.
@@ -27,11 +29,18 @@ export interface DiffReviewMountOptions {
   onPathChange?(path: string): void
   /** Lets the host route Find to this review only while its code viewer is available. */
   onSearchChange?(openSearch: (() => void) | null): void
+  /**
+   * Delivers comments to the host's chat; rejects when they were not accepted. After acceptance the
+   * host posts `sent` to `/api/sessions/<reviewSessionId>/sent-to-chat`. Omit to hide Send.
+   */
+  onSendToChat?(message: ChatMessage): Promise<void>
 }
 
 export interface DiffReviewHandle {
   /** Opens another route; remounts the client so it starts from that route. */
   navigate(path: string): void
+  /** Shows an annotation in place, opening its review first when another one is showing. */
+  reveal(reviewSessionId: string, shortId: string): void
   unmount(): void
 }
 
@@ -60,12 +69,16 @@ function HostedClient({
   path,
   onPathChange,
   onSearchChange,
+  onSendToChat,
+  reveal,
 }: {
   shadow: ShadowRoot
   container: HTMLElement
   path: string
   onPathChange?(path: string): void
   onSearchChange?: DiffReviewMountOptions['onSearchChange']
+  onSendToChat?: DiffReviewMountOptions['onSendToChat']
+  reveal: RevealChannel
 }) {
   const [queryClient] = useState(() => new QueryClient({
     defaultOptions: { queries: { staleTime: 60_000, retry: false, refetchOnWindowFocus: false } },
@@ -80,7 +93,9 @@ function HostedClient({
     portalContainer,
     hotkeyTarget: container,
     onSearchChange,
-  }), [container, onPathChange, onSearchChange, path, portalContainer, shadow])
+    onSendToChat,
+    reveal,
+  }), [container, onPathChange, onSearchChange, onSendToChat, path, portalContainer, reveal, shadow])
   useEffect(() => () => queryClient.clear(), [queryClient])
   return (
     <HostEnvironmentContext.Provider value={environment}>
@@ -114,10 +129,12 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
   let root: Root | null = createRoot(container)
   let path = options.path
   let generation = 0
+  const initial = new URL(options.path, 'http://diff-review.invalid')
+  const reveal = createRevealChannel(revealTargetFromPath(initial.pathname, initial.search))
   const render = () => {
     root?.render(
       <StrictMode>
-        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} />
+        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} onSendToChat={options.onSendToChat} reveal={reveal} />
       </StrictMode>,
     )
   }
@@ -128,6 +145,9 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
       path = next
       generation += 1
       render()
+    },
+    reveal(sessionId, shortId) {
+      reveal.request({ sessionId, shortId })
     },
     unmount() {
       if (root === null) return
