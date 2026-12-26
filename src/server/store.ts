@@ -389,6 +389,26 @@ export class ReviewStore {
     return this.sessionFromRow(row)
   }
 
+  /**
+   * Deletes reviews last updated before `cutoff` that hold nothing but a saved diff.
+   * The newest review always stays: new numbers continue from the highest one, so
+   * deleting it would let a later review reuse a number that chat markers refer to.
+   */
+  deleteUnusedSessions(cutoff: string): number {
+    return Number(this.database
+      .prepare(`
+        DELETE FROM sessions
+        WHERE updated_at < ?
+          AND number < (SELECT MAX(number) FROM sessions)
+          AND COALESCE(global_comment, '') = '' AND COALESCE(agent_global_comment, '') = ''
+          AND NOT EXISTS (SELECT 1 FROM annotations WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM global_comments WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM sections WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM pi_review_runs WHERE session_id = sessions.id)
+      `)
+      .run(cutoff).changes)
+  }
+
   createPiReviewRun(
     sessionId: string,
     worktreePath: string,
