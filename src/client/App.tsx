@@ -118,7 +118,7 @@ import {
 import { annotationPosition } from '../shared/annotationPosition'
 import { formatCommentsForAgent } from './annotationMessage'
 import type { RevealTarget } from './revealChannel'
-import { ChatSendContext, useChatSend, useChatSendContext } from './ChatSend'
+import { ChatSendContext, useChatSend, useChatSendContext, type ChatSend } from './ChatSend'
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
 import { difftasticScrollLocator, domFileTops, pierreScrollLocator, useDiffScrollMemory } from './useDiffScrollMemory'
@@ -6138,6 +6138,7 @@ function Inspector({
                   <div className="global-comment-heading">
                     <strong>Global comment</strong>
                     <div className="note-actions">
+                      {!editing && <SendCommentButton comment={note} onSend={(chat) => chat.send([], [note])} />}
                       {note.source === 'user' && note.archivedAt == null && !editing && (
                         <AnnotationIconButton
                           label="Edit global comment"
@@ -6552,15 +6553,22 @@ function AnnotationBody({
 
 /** Sends one of the reader's comments to the host's chat; absent where there is no chat. */
 function SendAnnotationButton({ annotation }: { annotation: SessionAnnotation }) {
+  return <SendCommentButton comment={annotation} onSend={(chat) => chat.send([annotation])} />
+}
+
+function SendCommentButton({ comment, onSend }: {
+  comment: Pick<SessionAnnotation, 'source' | 'comment' | 'sentToChatAt'>
+  onSend(chat: ChatSend): Promise<void>
+}) {
   const chat = useChatSendContext()
-  if (chat == null || annotation.source !== 'user' || !annotation.comment?.trim()) return null
-  const sent = annotation.sentToChatAt != null
+  if (chat == null || comment.source !== 'user' || !comment.comment?.trim()) return null
+  const sent = comment.sentToChatAt != null
   return (
     <AnnotationIconButton
       label={sent ? 'Sent to chat. Send again' : 'Send to chat'}
       className={sent ? 'is-sent' : undefined}
       disabled={chat.sending}
-      onClick={() => void chat.send([annotation])}
+      onClick={() => void onSend(chat)}
     >
       <SendIcon />
     </AnnotationIconButton>
