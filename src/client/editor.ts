@@ -111,8 +111,13 @@ function fileIdFromPath(path: readonly EventTarget[]): string | null {
       return node.dataset.fileId
     }
   }
+  return fileIdFromDiffsContainer(path)
+}
+
+/** Pierre renders lines and headers in a shadow root; the file ID is on its slotted header controls. */
+export function fileIdFromDiffsContainer(path: readonly EventTarget[]): string | null {
   for (const node of path) {
-    if (node instanceof HTMLElement && node.tagName === 'DIFFS-CONTAINER') {
+    if (node instanceof HTMLElement && node.localName === 'diff-review-diffs') {
       return node.querySelector('[data-file-id]')?.getAttribute('data-file-id') ?? null
     }
   }

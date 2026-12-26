@@ -27,6 +27,7 @@ type Props = {
   onSearchNavigate?(): void
   renderOverview(group: NarrativeGroup<FileDiffMetadata>): ReactNode
   renderSectionBar(group: NarrativeGroup<FileDiffMetadata>): ReactNode
+  renderHeaderPrefix(item: CodeViewItem<ReviewLineAnnotation>): ReactNode
   renderHeaderFilenameSuffix(item: CodeViewItem<ReviewLineAnnotation>): ReactNode
   renderHeaderMetadata(item: CodeViewItem<ReviewLineAnnotation>): ReactNode
   renderAnnotation: NonNullable<React.ComponentProps<typeof FileDiff<ReviewLineAnnotation>>['renderAnnotation']>
@@ -241,6 +242,7 @@ function NarrativeFile({ item, instances, nodes, files, searchRef, ...props }: P
       metrics={FILE_METRICS}
       lineAnnotations={item.annotations}
       selectedLines={props.selection?.id === item.id ? props.selection.range : null}
+      renderHeaderPrefix={() => props.renderHeaderPrefix(item)}
       renderHeaderFilenameSuffix={() => props.renderHeaderFilenameSuffix(item)}
       renderHeaderMetadata={() => props.renderHeaderMetadata(item)}
       renderAnnotation={props.renderAnnotation}
