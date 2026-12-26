@@ -50,9 +50,9 @@ export type AnnotationIntent = 'annotation' | 'review-comment'
 
 export type ReviewTarget =
   /** Chosen again on every refresh: the stack layer, else local changes, else the branch's commits. */
-  | { kind: 'auto'; parent?: string }
+  | { kind: 'auto'; parent?: string; branch?: string }
   /** From the commit where a stacked branch left its parent to the working tree. */
-  | { kind: 'stack-worktree'; parent?: string }
+  | { kind: 'stack-worktree'; parent?: string; branch?: string }
   | { kind: 'worktree' }
   | { kind: 'branch-worktree' }
   | { kind: 'unstaged' }
@@ -73,6 +73,11 @@ export function targetSupportsStaging(target: ReviewTarget): boolean {
     case 'pr':
       return false
   }
+}
+
+/** The comparison a session shows, whichever target it was opened with. */
+export function shownTarget(session: Pick<ReviewSession, 'target' | 'effectiveTarget'>): ReviewTarget {
+  return session.effectiveTarget ?? session.target
 }
 
 export function sessionUsesFullCommitRange(session: {
@@ -253,8 +258,8 @@ export interface ReviewSession {
   repositoryRoot: string
   repositoryName: string
   target: ReviewTarget
-  /** What `auto` resolved to; equals `target` for every other kind. */
-  effectiveTarget: ReviewTarget
+  /** What `auto` resolved to; equals `target` for every other kind. Older daemons omit it. */
+  effectiveTarget?: ReviewTarget
   targetLabel: string
   gitCommand: string
   patch: string
@@ -292,6 +297,7 @@ export interface RepositoryStack {
   parent: string
   base: string
   trunk: string
+  belowBase: string
   defaultBranchRef: string
   below: StackLayerStats
   /** These two include uncommitted and untracked files. */

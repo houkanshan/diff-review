@@ -123,6 +123,7 @@ import {
   reviewTargetForRepositorySwitch,
   reviewTargetsEqual,
   sessionUsesFullCommitRange,
+  shownTarget,
   targetSupportsStaging,
   JEV_FILE_ORDER_FAILED_HINT,
   type DiffRenderer,
@@ -1635,7 +1636,7 @@ function ReviewWorkspace({
     onSessionChange(await stageFile(session.id, filePath))
   }, [onSessionChange, session.id])
 
-  const stagingEnabled = targetSupportsStaging(session.effectiveTarget)
+  const stagingEnabled = targetSupportsStaging(shownTarget(session))
   const unstagedPathSet = useMemo(
     () => session.unstagedPaths == null ? null : new Set(session.unstagedPaths),
     [session.unstagedPaths],
@@ -4826,7 +4827,7 @@ function RepositoryPicker({
 }
 
 // A parent known only to the host (a pull request base) stays usable while switching layers.
-const stackParentHints = new Map<string, string>()
+const stackHints = new Map<string, { parent?: string; branch?: string }>()
 
 /** Switches a stacked branch between the layers below it, its own changes, and both. */
 function StackLayers({ session, onOpenSession }: {
@@ -4835,12 +4836,15 @@ function StackLayers({ session, onOpenSession }: {
 }) {
   const root = session.repositoryRoot
   if ('parent' in session.target && session.target.parent != null) {
-    stackParentHints.set(root, session.target.parent)
+    stackHints.set(root, { parent: session.target.parent, ...(session.target.branch == null ? {} : { branch: session.target.branch }) })
   }
-  const parent = stackParentHints.get(root) ?? null
+  // The server ignores a hint for another branch, so switching branches cannot reuse it.
+  const hint = stackHints.get(root) ?? {}
   const stackQuery = useQuery({
-    queryKey: ['repository-stack', root, parent, session.id],
-    queryFn: () => getRepositoryStack(root, parent),
+    queryKey: ['repository-stack', root, hint, session.id],
+    queryFn: () => getRepositoryStack(root, hint),
+    // A daemon without stacks answers 404; the switch is then simply absent.
+    retry: false,
     placeholderData: (previous, query) => query?.queryKey[1] === root ? previous : undefined,
   })
   const { busyTarget, error, choose } = useLocalTargetSwitcher(root, false, onOpenSession)
@@ -4851,13 +4855,13 @@ function StackLayers({ session, onOpenSession }: {
     {
       name: `Below: ${stack.parent}`,
       title: `Everything between ${trunkName} and this branch`,
-      target: { kind: 'range', expression: `${stack.trunk}..${stack.base}` },
+      target: { kind: 'range', expression: `${stack.belowBase}..${stack.base}` },
       stats: stack.below,
     },
     {
       name: 'This branch',
       title: `Changes since ${stack.base.slice(0, 8)}, where this branch left ${stack.parent}`,
-      target: { kind: 'stack-worktree', ...(parent == null ? {} : { parent }) },
+      target: { kind: 'stack-worktree', ...hint },
       stats: stack.branch,
     },
     {
@@ -4875,10 +4879,10 @@ function StackLayers({ session, onOpenSession }: {
             key={layer.target.kind}
             type="button"
             title={layer.title}
-            aria-pressed={reviewTargetsEqual(session.effectiveTarget, layer.target)}
+            aria-pressed={reviewTargetsEqual(shownTarget(session), layer.target)}
             disabled={busyTarget != null}
             onClick={() => {
-              if (!reviewTargetsEqual(session.effectiveTarget, layer.target)) void choose(layer.target)
+              if (!reviewTargetsEqual(shownTarget(session), layer.target)) void choose(layer.target)
             }}
           >
             <span>{layer.name}</span>
@@ -5047,7 +5051,7 @@ function ReviewSourcePicker({
                       key={`${option.target.kind}:${option.detail}`}
                       selected={
                         currentSession != null &&
-                        reviewTargetsEqual(currentSession.effectiveTarget, option.target)
+                        reviewTargetsEqual(shownTarget(currentSession), option.target)
                       }
                       label={option.label}
                       detail={option.detail}
@@ -6876,10 +6880,10 @@ function EmptyDiff({
     ? { branch: [], local: [] }
     : {
         branch: targetGroups.branch.filter(
-          (option) => !reviewTargetsEqual(session.effectiveTarget, option.target),
+          (option) => !reviewTargetsEqual(shownTarget(session), option.target),
         ),
         local: targetGroups.local.filter(
-          (option) => !reviewTargetsEqual(session.effectiveTarget, option.target),
+          (option) => !reviewTargetsEqual(shownTarget(session), option.target),
         ),
       }
   const hasAlternatives = alternatives.branch.length > 0 || alternatives.local.length > 0

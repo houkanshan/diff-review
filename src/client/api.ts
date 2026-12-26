@@ -67,9 +67,9 @@ export function getRepositoryInfo(repositoryPath: string): Promise<RepositoryInf
 
 export async function getRepositoryStack(
   repositoryPath: string,
-  parent: string | null,
+  hint: { parent?: string; branch?: string },
 ): Promise<RepositoryStack | null> {
-  const query = new URLSearchParams({ path: repositoryPath, ...(parent == null ? {} : { parent }) })
+  const query = new URLSearchParams({ path: repositoryPath, ...hint })
   const { stack } = await request<{ stack: RepositoryStack | null }>(`/api/repository/stack?${query}`, {
     timeoutMs: BOOTSTRAP_TIMEOUT_MS,
   })

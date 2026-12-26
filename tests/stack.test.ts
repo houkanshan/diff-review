@@ -45,6 +45,10 @@ const SCENARIOS: Array<[name: string, script: string, stacked: boolean, files: s
   ['parent squash-merged and deleted', 'git checkout -q main; git merge -q --squash parent; git commit -qm squash; u; git branch -qD parent; git checkout -q child', true, 'c.txt'],
   ['parent squash-merged, branch kept', 'git checkout -q main; git merge -q --squash parent; git commit -qm squash; u; git checkout -q child', true, 'c.txt'],
   ['rebased onto main', 'git checkout -q main; git merge -q --squash parent; git commit -qm squash; u; git branch -qD parent; git checkout -q child; git rebase -q --onto main $P2', false, 'c.txt'],
+  ['rebased onto a main that did not move', 'git rebase -q --onto main $P2', false, 'c.txt'],
+  ['parent took this branch, undid it, then advanced',
+    'git checkout -q parent; git merge -q --ff-only child; git reset -q --hard $P2; c p3 p.txt; git checkout -q child', true, 'c.txt'],
+  ['parent dropped a commit this branch contains', 'git branch -f parent parent~1', true, 'c.txt'],
   ['merged a newer main', 'git checkout -q main; c m1 m.txt; u; git checkout -q child; git merge -q --no-edit main', true, 'c.txt,m.txt'],
 ]
 
@@ -101,9 +105,25 @@ describe('stacked branches', () => {
     const { root, run } = repository()
     run('git config --unset branch.child.base-branch; git config --unset branch.child.base-commit')
     expect(await getRepositoryStack(root, null)).toBeNull()
-    expect((await getRepositoryStack(root, 'parent'))?.parent).toBe('parent')
+    expect((await getRepositoryStack(root, { parent: 'parent', branch: 'child' }))?.parent).toBe('parent')
+    expect(await getRepositoryStack(root, { parent: 'parent', branch: 'another' })).toBeNull()
     run('git config branch.child.base-branch main')
-    expect(await getRepositoryStack(root, 'parent')).toBeNull()
+    expect(await getRepositoryStack(root, { parent: 'parent' })).toBeNull()
+  })
+
+  test('below excludes main commits that this branch merged itself', async () => {
+    const { root } = repository('git checkout -q main; c m1 m.txt; u; git checkout -q child; git merge -q --no-edit main')
+    const stack = await getRepositoryStack(root, null)
+    expect(stack?.below).toEqual({ additions: 2, deletions: 0 })
+    const below = await resolveTarget(root, { kind: 'range', expression: `${stack!.belowBase}..${stack!.base}` })
+    expect(files(below.patch)).toBe('p.txt')
+  })
+
+  test('a merge on GitHub into a stale local parent counts from origin', async () => {
+    const { root } = repository(`git branch grand main; git checkout -q --detach grand; git merge -q --squash parent; git commit -qm squash
+      git update-ref refs/remotes/origin/grand HEAD; git checkout -q child; git rebase -q --onto origin/grand $P2
+      git config branch.child.base-branch grand; git config --unset branch.child.base-commit`)
+    expect(files((await resolveTarget(root, { kind: 'stack-worktree' })).patch)).toBe('c.txt')
   })
 
   test('reading a stack leaves the repository config unchanged', async () => {
@@ -189,6 +209,16 @@ describe('automatic target', () => {
       expect(again.target.kind).toBe('auto')
 
       write('later.txt', 'x\n')
+      const oids = refreshed.commits.map((commit) => commit.oid)
+      for (const kept of [
+        await post(`/api/sessions/${refreshed.id}/selection`, { start: oids[0], end: oids.at(-1) }),
+        await post(`/api/sessions/${refreshed.id}/whitespace`, { ignoreWhitespace: false }),
+      ]) {
+        expect(kept.status).toBe(200)
+        expect(files(kept.body.patch)).toBe('c.txt,local.txt,p.txt')
+        expect(kept.body.effectiveTarget.kind).toBe('range')
+        expect(await stale(refreshed.id)).toBe(true)
+      }
       const later = (await post(`/api/sessions/${refreshed.id}/refresh`)).body
       expect(files(later.patch)).toBe('later.txt')
       const staged = await post(`/api/sessions/${later.id}/files/stage`, { filePath: 'later.txt' })

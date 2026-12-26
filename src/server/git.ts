@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { runCommand } from './command.js'
 import { CommitStatsCache } from './commitStatsCache.js'
-import { resolveBranchStack } from './stack.js'
+import { resolveBranchStack, type StackHint } from './stack.js'
 import { beginStatsContext, type StatsDependencies } from './commitStatsContext.js'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
@@ -83,7 +83,7 @@ export async function resolveTarget(
   const root = await resolveRepository(repositoryPath)
 
   if (target.kind === 'auto') {
-    const effectiveTarget = await chooseAutoTarget(root, target.parent)
+    const effectiveTarget = await chooseAutoTarget(root, target)
     const automatic = await resolveTarget(root, effectiveTarget, ignoreWhitespace)
     return { ...automatic, effectiveTarget, fingerprint: `auto:${automatic.fingerprint}` }
   }
@@ -91,7 +91,7 @@ export async function resolveTarget(
   let resolved: ResolvedReview
   switch (target.kind) {
     case 'stack-worktree':
-      resolved = await resolveStackWorktree(root, target.parent, ignoreWhitespace)
+      resolved = await resolveStackWorktree(root, target, ignoreWhitespace)
       break
     case 'worktree':
       resolved = await resolveWorktree(root, ignoreWhitespace)
@@ -139,9 +139,9 @@ export async function computeReviewFingerprint(
   const root = await resolveRepository(repositoryPath)
   switch (target.kind) {
     case 'auto':
-      return `auto:${await computeReviewFingerprint(root, await chooseAutoTarget(root, target.parent))}`
+      return `auto:${await computeReviewFingerprint(root, await chooseAutoTarget(root, target))}`
     case 'stack-worktree': {
-      const { base, head } = await stackRange(root, target.parent)
+      const { base, head } = await stackRange(root, target)
       return `stack-worktree:${base}:${head}:${await indexTreeId(root)}:${await worktreeContentDigest(root)}`
     }
     case 'range':
@@ -384,10 +384,10 @@ async function resolveBranchWorktree(
 }
 
 /** A stacked branch, else local changes, else the branch's commits; a clean branch without commits stays empty. */
-async function chooseAutoTarget(root: string, parent?: string): Promise<ReviewTarget> {
+async function chooseAutoTarget(root: string, { parent, branch }: StackHint): Promise<ReviewTarget> {
   const defaultBranch = await resolveDefaultBranch(root)
-  if (await resolveBranchStack(root, defaultBranch, parent) != null) {
-    return { kind: 'stack-worktree', ...(parent == null ? {} : { parent }) }
+  if (await resolveBranchStack(root, defaultBranch, { parent, branch }) != null) {
+    return { kind: 'stack-worktree', ...(parent == null ? {} : { parent }), ...(branch == null ? {} : { branch }) }
   }
   if (defaultBranch == null || await hasLocalChanges(root)) return { kind: 'worktree' }
   const ahead = await runGit(root, ['rev-list', '--count', `${defaultBranch}..HEAD`], true)
@@ -403,23 +403,23 @@ async function hasLocalChanges(root: string): Promise<boolean> {
 }
 
 /** Once the branch no longer builds on its parent, its only layer starts at the default branch. */
-async function stackRange(root: string, parent?: string): Promise<{ base: string; head: string; parent: string | null }> {
+async function stackRange(root: string, hint: StackHint): Promise<{ base: string; head: string; parent: string | null }> {
   const defaultBranch = await resolveDefaultBranch(root)
   if (defaultBranch == null) {
     throw new AppError('INVALID_REVIEW_TARGET', 'Could not find an origin default branch for the current branch review')
   }
   const head = await resolveCommit(root, 'HEAD')
-  const stack = await resolveBranchStack(root, defaultBranch, parent)
+  const stack = await resolveBranchStack(root, defaultBranch, hint)
   if (stack != null) return { base: stack.base, head, parent: stack.parent }
   return { base: (await runGit(root, ['merge-base', defaultBranch, head])).stdout.trim(), head, parent: null }
 }
 
 async function resolveStackWorktree(
   root: string,
-  parentHint: string | undefined,
+  hint: StackHint,
   ignoreWhitespace: boolean,
 ): Promise<ResolvedReview> {
-  const { base, head, parent } = await stackRange(root, parentHint)
+  const { base, head, parent } = await stackRange(root, hint)
   const patch = await gitDiff(root, [base], ignoreWhitespace) + await untrackedPatch(root, ignoreWhitespace)
   return {
     label: parent == null ? 'Current branch + working tree' : `This branch, on ${parent}`,
@@ -431,10 +431,10 @@ async function resolveStackWorktree(
   }
 }
 
-export async function getRepositoryStack(repositoryPath: string, parentHint: string | null): Promise<RepositoryStack | null> {
+export async function getRepositoryStack(repositoryPath: string, hint: StackHint | null): Promise<RepositoryStack | null> {
   const root = await resolveRepository(repositoryPath)
   const defaultBranchRef = await resolveDefaultBranch(root)
-  const stack = await resolveBranchStack(root, defaultBranchRef, parentHint)
+  const stack = await resolveBranchStack(root, defaultBranchRef, hint)
   if (stack == null || defaultBranchRef == null) return null
   const untracked = (await untrackedPatch(root, false)).split('\n')
     .filter((line) => line.startsWith('+') && !line.startsWith('+++ ')).length
@@ -450,7 +450,7 @@ export async function getRepositoryStack(repositoryPath: string, parentHint: str
   return {
     ...stack,
     defaultBranchRef,
-    below: await stats([stack.trunk, stack.base], 0),
+    below: await stats([stack.belowBase, stack.base], 0),
     branch: await stats([stack.base], untracked),
     both: await stats([stack.trunk], untracked),
   }

@@ -35,6 +35,7 @@ import {
   JEV_FILE_ORDER_API_KEY_HINT,
   JEV_FILE_ORDER_FAILED_HINT,
   sessionUsesFullCommitRange,
+  shownTarget,
   targetSupportsStaging,
 } from '../shared/types.js'
 import { parsePiChatModelChoice } from '../shared/piChatModel.js'
@@ -245,7 +246,10 @@ export class ApiHandler {
     }
 
     if (method === 'GET' && url.pathname === '/api/repository/stack') {
-      const stack = await getRepositoryStack(requiredQuery(url, 'path'), url.searchParams.get('parent'))
+      const stack = await getRepositoryStack(requiredQuery(url, 'path'), {
+        parent: url.searchParams.get('parent') ?? undefined,
+        branch: url.searchParams.get('branch') ?? undefined,
+      })
       sendJson(response, 200, { stack })
       return
     }
@@ -575,7 +579,7 @@ export class ApiHandler {
             isFullRange,
           )
         : isFullRange
-          ? await resolveTarget(session.repositoryRoot, session.target, session.ignoreWhitespace)
+          ? await resolveOpenTarget(session, session.ignoreWhitespace)
           : await resolveSelectedSpan(
               session.repositoryRoot,
               input.start,
@@ -587,7 +591,7 @@ export class ApiHandler {
           this.store.getResolvedReview(id).fingerprint
           ?? await computeReviewFingerprint(session.repositoryRoot, session.target)
         // A selected span of commits does not change what the review as a whole compares.
-        resolved.effectiveTarget = session.effectiveTarget
+        resolved.effectiveTarget = shownTarget(session)
       }
       const updated = this.store.updateResolvedReview(id, resolved, input.start, input.end)
       this.emitSessionUpdate(id)
@@ -614,7 +618,7 @@ export class ApiHandler {
             ignoreWhitespace,
           )
         : isFullRange || session.selectedCommitStart == null || session.selectedCommitEnd == null
-          ? await resolveTarget(session.repositoryRoot, session.target, ignoreWhitespace)
+          ? await resolveOpenTarget(session, ignoreWhitespace)
           : await resolveSelectedSpan(
               session.repositoryRoot,
               session.selectedCommitStart,
@@ -626,7 +630,7 @@ export class ApiHandler {
           this.store.getResolvedReview(id).fingerprint
           ?? await computeReviewFingerprint(session.repositoryRoot, session.target)
         // A selected span of commits does not change what the review as a whole compares.
-        resolved.effectiveTarget = session.effectiveTarget
+        resolved.effectiveTarget = shownTarget(session)
       }
       const updated = this.store.updateResolvedReview(
         id,
@@ -799,7 +803,7 @@ export class ApiHandler {
     if (method === 'POST' && fileStageMatch != null) {
       const sessionId = fileStageMatch[1] ?? ''
       const session = this.store.getSession(sessionId)
-      if (!targetSupportsStaging(session.effectiveTarget)) {
+      if (!targetSupportsStaging(shownTarget(session))) {
         throw new AppError(
           'INVALID_REVIEW_TARGET',
           'Files can only be added from reviews with working tree changes',
@@ -1397,14 +1401,28 @@ function assertReviewCommentAllowed(
   }
 }
 
+/**
+ * The comparison an open review already shows. Changing its commit selection or whitespace must not
+ * choose an automatic target again under the same commit list; freshness reports that change.
+ */
+async function resolveOpenTarget(session: ReviewSession, ignoreWhitespace: boolean) {
+  const resolved = await resolveTarget(session.repositoryRoot, shownTarget(session), ignoreWhitespace)
+  return session.target.kind === 'auto'
+    ? { ...resolved, effectiveTarget: shownTarget(session), fingerprint: `auto:${resolved.fingerprint}` }
+    : resolved
+}
+
 function parseTarget(value: unknown): ReviewTarget {
   const object = expectObject(value)
   const kind = expectString(object.kind, 'target.kind')
   switch (kind) {
     case 'auto':
     case 'stack-worktree': {
-      if (object.parent === undefined) return { kind }
-      return { kind, parent: expectString(object.parent, 'target.parent') }
+      return {
+        kind,
+        ...(object.parent === undefined ? {} : { parent: expectString(object.parent, 'target.parent') }),
+        ...(object.branch === undefined ? {} : { branch: expectString(object.branch, 'target.branch') }),
+      }
     }
     case 'worktree':
     case 'branch-worktree':
