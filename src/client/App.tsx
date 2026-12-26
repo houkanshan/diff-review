@@ -78,6 +78,7 @@ import {
   UserMinus as UserMinusIcon,
   UserPlus as UserPlusIcon,
   History as HistoryIcon,
+  SendHorizontal as SendIcon,
   Reply as ReplyIcon,
   FoldVertical as CollapseFilesIcon,
   UnfoldVertical as ExpandFilesIcon,
@@ -105,6 +106,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ButtonHTMLAttributes,
   type ComponentPropsWithoutRef,
   type CSSProperties,
@@ -113,9 +115,13 @@ import {
   isValidElement,
 } from 'react'
 
+import { annotationPosition } from '../shared/annotationPosition'
+import { formatCommentsForAgent } from './annotationMessage'
+import { ChatSendContext, useChatSend, useChatSendContext } from './ChatSend'
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
 import { difftasticScrollLocator, domFileTops, pierreScrollLocator, useDiffScrollMemory } from './useDiffScrollMemory'
+import type { DiffScrollLocator } from './diffScrollMemory'
 import { NarrativeDiffView, revealNarrativeLine, type NarrativeDiffViewHandle } from './NarrativeDiffView'
 import { issueReferenceKey, parseIssueReferenceUrl, remarkIssueReferences } from '../shared/markdown'
 import {
@@ -169,7 +175,6 @@ import {
   setPullRequestReviewer,
   archiveAllAnnotations,
   createSession,
-  getFileContents,
   getPiReviewStatus,
   getPullRequest,
   getPullRequestRevisions,
@@ -313,9 +318,15 @@ function pendingReviewComments(session: ReviewSession): SessionAnnotation[] {
   )
 }
 
+const REVEAL_HIGHLIGHT_MS = 2400
+/** A revealed line in view this long is settled; out of view this long is navigated to again. */
+const REVEAL_STABLE_MS = 800
+const REVEAL_RETRY_MS = 700
+const REVEAL_SETTLE_LIMIT_MS = 8000
+
 export default function App() {
   const theme = useThemePreference()
-  const { router } = useHostEnvironment()
+  const { reveal, router } = useHostEnvironment()
   const [route, setRoute] = useState<AppRoute>(() => router.initialRoute())
 
   useEffect(() => {
@@ -340,6 +351,15 @@ export default function App() {
     router.navigate(next, replace)
     setRoute(next)
   }, [router])
+
+  // A workspace already showing the review handles the request first (child effects run earlier).
+  const revealTarget = useSyncExternalStore(reveal.subscribe, reveal.get)
+  useEffect(() => {
+    if (revealTarget == null || reveal.get() !== revealTarget) return
+    const shown = route.kind === 'session' ? route.sessionId
+      : route.kind === 'pull-requests' ? route.revisionId : null
+    if (shown !== revealTarget.sessionId) openSession(revealTarget.sessionId)
+  }, [openSession, reveal, revealTarget, route])
 
   if (route.kind === 'root') {
     return <RootRedirect onOpenSession={openSession} />
@@ -1715,25 +1735,26 @@ function ReviewWorkspace({
   }, [items.length, layout, renderer, resolvedTheme, session.id, session.patch, narrativeMode, pullRequestView])
 
   // One remembered position per session (a target at one revision) and commit selection within it.
+  const diffLocator = (scroller: HTMLElement): DiffScrollLocator => {
+    if (renderer === 'difftastic') return difftasticScrollLocator(scroller)
+    if (narrativeMode) {
+      return pierreScrollLocator(domFileTops(scroller), (id) => narrativeViewerRef.current?.getFileLayout(id))
+    }
+    const viewer = viewerRef.current?.getInstance()
+    const rendered = new Map(viewer?.getRenderedItems().map((item) => [item.id, item]))
+    return pierreScrollLocator(
+      items.map((item) => ({ id: item.id, top: viewer?.getTopForItem(item.id) })),
+      (id) => {
+        const item = rendered.get(id)
+        return item?.type === 'diff' ? item.instance : undefined
+      },
+    )
+  }
   const diffScrollMemory = useDiffScrollMemory({
     scroller: diffScroller,
     viewKey: `${session.id}:${session.selectedCommitStart ?? ''}..${session.selectedCommitEnd ?? ''}`,
     contentKey: sessionContentKey,
-    locator: (scroller) => {
-      if (renderer === 'difftastic') return difftasticScrollLocator(scroller)
-      if (narrativeMode) {
-        return pierreScrollLocator(domFileTops(scroller), (id) => narrativeViewerRef.current?.getFileLayout(id))
-      }
-      const viewer = viewerRef.current?.getInstance()
-      const rendered = new Map(viewer?.getRenderedItems().map((item) => [item.id, item]))
-      return pierreScrollLocator(
-        items.map((item) => ({ id: item.id, top: viewer?.getTopForItem(item.id) })),
-        (id) => {
-          const item = rendered.get(id)
-          return item?.type === 'diff' ? item.instance : undefined
-        },
-      )
-    },
+    locator: diffLocator,
   })
   const diffNavigated = diffScrollMemory.navigated
 
@@ -1955,7 +1976,7 @@ function ReviewWorkspace({
     await writeClipboardText(
       await formatCommentsForAgent(
         session.id,
-        humanGlobalComments.map((comment) => comment.comment).join('\n\n') || null,
+        humanGlobalComments.map((comment) => comment.comment),
         humanAnnotations,
         session.annotations,
         parsedFiles,
@@ -1985,6 +2006,11 @@ function ReviewWorkspace({
     target.addEventListener('keydown', onCopy as EventListener)
     return () => target.removeEventListener('keydown', onCopy as EventListener)
   }, [copyHumanComments, hasHumanComments, host])
+
+  const chatSend = useChatSend(session, parsedFiles, onSessionChange)
+  const unsentAnnotations = humanAnnotations.filter((annotation) => annotation.sentToChatAt == null)
+  const unsentGlobalComments = humanGlobalComments.filter((comment) => comment.sentToChatAt == null)
+  const unsentCount = unsentAnnotations.length + unsentGlobalComments.length
 
   const switchPullRequestView = useCallback((next: PullRequestViewMode) => {
     if (next === pullRequestView) return
@@ -2121,6 +2147,97 @@ function ReviewWorkspace({
       behavior: 'smooth-auto',
     })
   }, [diffNavigated, narrativeMode, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
+
+  // Show an annotation requested by a host or a link, once this workspace can scroll to it.
+  const revealTarget = useSyncExternalStore(host.reveal.subscribe, host.reveal.get)
+  const revealReloaded = useRef<object | null>(null)
+  const revealLatest = useRef({ navigateToAnnotation, diffLocator })
+  revealLatest.current = { navigateToAnnotation, diffLocator }
+  const stopSettling = useRef<() => void>(() => {})
+  useEffect(() => () => stopSettling.current(), [])
+  // A freshly opened review keeps changing height, which can clamp or displace a single scroll:
+  // repeat the navigation until the line stays in view, unless the reader takes over.
+  const navigateUntilSettled = useCallback((annotation: SessionAnnotation) => {
+    stopSettling.current()
+    const workspace = diffWorkspaceRef.current
+    const fileId = fileIdForAnnotation(annotation, parsedFiles)
+    const line = { side: annotation.endSide ?? annotation.side, number: annotation.endLine }
+    const started = performance.now()
+    let navigated = started
+    let visibleSince: number | null = null
+    let frame = 0
+    const stop = () => {
+      window.cancelAnimationFrame(frame)
+      for (const event of ['wheel', 'pointerdown', 'keydown']) workspace?.removeEventListener(event, stop, true)
+    }
+    stopSettling.current = stop
+    for (const event of ['wheel', 'pointerdown', 'keydown']) workspace?.addEventListener(event, stop, true)
+    revealLatest.current.navigateToAnnotation(annotation)
+    const check = () => {
+      const now = performance.now()
+      const scroller = workspace?.querySelector<HTMLElement>('.diff-view')
+      let visible = false
+      if (scroller != null) {
+        const locator = revealLatest.current.diffLocator(scroller)
+        const fileTop = locator.fileTop(fileId)
+        const top = fileTop == null ? null : locator.lineTop(fileId, fileTop, line)
+        visible = top != null && top >= scroller.scrollTop && top < scroller.scrollTop + scroller.clientHeight
+      }
+      visibleSince = visible ? visibleSince ?? now : null
+      if ((visibleSince != null && now - visibleSince >= REVEAL_STABLE_MS) || now - started >= REVEAL_SETTLE_LIMIT_MS) {
+        stop()
+        return
+      }
+      if (!visible && now - navigated >= REVEAL_RETRY_MS) {
+        navigated = now
+        revealLatest.current.navigateToAnnotation(annotation)
+      }
+      frame = window.requestAnimationFrame(check)
+    }
+    frame = window.requestAnimationFrame(check)
+  }, [parsedFiles])
+  useEffect(() => {
+    if (revealTarget == null || revealTarget.sessionId !== session.id) return
+    const named = session.annotations.find((annotation) => annotation.shortId === revealTarget.shortId)
+    const annotation = session.annotations.find((candidate) => candidate.id === named?.replyToId) ?? named
+    if (annotation == null && revealReloaded.current !== revealTarget) {
+      // The note may be newer than this copy of the session.
+      revealReloaded.current = revealTarget
+      void onReloadRef.current().catch(() => undefined)
+      return
+    }
+    if (annotation == null) {
+      host.reveal.done(revealTarget)
+      showCopiedToast(`${revealTarget.shortId} is no longer in this review`, 6000)
+      return
+    }
+    if (pullRequest != null) switchPullRequestView('diff')
+    if (!parsedFiles.some((file) => file.name === fileIdForAnnotation(annotation, parsedFiles))) {
+      host.reveal.done(revealTarget)
+      showCopiedToast(`${annotation.shortId} is outside the selected commits`, 6000)
+      return
+    }
+    let frame = 0
+    let attempts = 0
+    const tick = () => {
+      const ready = renderer === 'difftastic' || (narrativeMode ? narrativeViewerRef.current : viewerRef.current) != null
+      if (!ready && ++attempts < 300) {
+        frame = window.requestAnimationFrame(tick)
+        return
+      }
+      host.reveal.done(revealTarget)
+      navigateUntilSettled(annotation)
+      if (annotation.archivedAt != null) showCopiedToast(`${annotation.shortId} is archived`, 4000)
+      else {
+        setHoveredAnnotationId(annotation.id)
+        window.setTimeout(() => {
+          setHoveredAnnotationId((current) => current === annotation.id ? null : current)
+        }, REVEAL_HIGHLIGHT_MS)
+      }
+    }
+    frame = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(frame)
+  }, [host.reveal, narrativeMode, navigateUntilSettled, parsedFiles, pullRequest != null, renderer, revealTarget, session.annotations, session.id, switchPullRequestView])
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
     <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? group.key}>
@@ -2345,6 +2462,18 @@ function ReviewWorkspace({
             {commentsCopied ? <CheckIcon /> : <CopyIcon />}
           </button>
         </ShortcutTooltip>
+        {chatSend != null && (
+          <button
+            className="icon-button send-to-chat"
+            onClick={() => void chatSend.send(unsentAnnotations, unsentGlobalComments)}
+            aria-label={sendCommentsLabel(unsentCount)}
+            title={sendCommentsLabel(unsentCount)}
+            disabled={chatSend.sending || unsentCount === 0}
+          >
+            <SendIcon />
+            {unsentCount > 0 && <span className="send-to-chat-count">{unsentCount}</span>}
+          </button>
+        )}
         {pullRequest != null && (
           <PiChatControl
             sessionId={session.id}
@@ -2550,8 +2679,11 @@ function ReviewWorkspace({
       </div>
     </>
   )
-  if (embedded) return content
-  return <main className="review-shell">{content}</main>
+  return (
+    <ChatSendContext.Provider value={chatSend}>
+      {embedded ? content : <main className="review-shell">{content}</main>}
+    </ChatSendContext.Provider>
+  )
 }
 
 function ReviewPanelToggle({
@@ -6124,6 +6256,7 @@ function Inspector({
                           <ReplyIcon />
                         </AnnotationIconButton>
                       )}
+                      <SendAnnotationButton annotation={annotation} />
                       <CopyAnnotationButton
                         annotation={annotation}
                         onCopy={(item) => copyAnnotationForAgent(
@@ -6221,6 +6354,7 @@ function Inspector({
                             </time>
                           </div>
                           <div className="note-actions">
+                            <SendAnnotationButton annotation={reply} />
                             <CopyAnnotationButton
                               annotation={reply}
                               onCopy={(item) => copyAnnotationForAgent(
@@ -6392,6 +6526,23 @@ function AnnotationBody({
     >
       {comment}
     </p>
+  )
+}
+
+/** Sends one of the reader's comments to the host's chat; absent where there is no chat. */
+function SendAnnotationButton({ annotation }: { annotation: SessionAnnotation }) {
+  const chat = useChatSendContext()
+  if (chat == null || annotation.source !== 'user' || !annotation.comment?.trim()) return null
+  const sent = annotation.sentToChatAt != null
+  return (
+    <AnnotationIconButton
+      label={sent ? 'Sent to chat. Send again' : 'Send to chat'}
+      className={sent ? 'is-sent' : undefined}
+      disabled={chat.sending}
+      onClick={() => void chat.send([annotation])}
+    >
+      <SendIcon />
+    </AnnotationIconButton>
   )
 }
 
@@ -6636,6 +6787,7 @@ function InlineAnnotation({
               <ReplyIcon />
             </AnnotationIconButton>
           )}
+          <SendAnnotationButton annotation={annotation} />
           <CopyAnnotationButton annotation={annotation} onCopy={onCopy} />
           {annotation.source === 'user' && annotation.comment != null && !editing && (
             <AnnotationIconButton
@@ -6712,6 +6864,7 @@ function InlineAnnotation({
                 </time>
               </div>
               <div>
+                <SendAnnotationButton annotation={reply} />
                 <CopyAnnotationButton annotation={reply} onCopy={onCopy} />
                 {reply.source === 'user' && reply.comment != null && !replyEditing && (
                   <AnnotationIconButton
@@ -6867,6 +7020,10 @@ function lineLabel(annotation: SessionAnnotation): string {
   return `${prefix}${annotation.startLine}${annotation.startLine === annotation.endLine ? '' : `–${annotation.endLine}`}`
 }
 
+function sendCommentsLabel(count: number): string {
+  return count === 0 ? 'No unsent comments' : `Send ${count} comment${count === 1 ? '' : 's'} to chat`
+}
+
 async function copyAnnotationForAgent(
   sessionId: string,
   annotation: SessionAnnotation,
@@ -6874,68 +7031,9 @@ async function copyAnnotationForAgent(
   files: FileDiffMetadata[],
 ): Promise<void> {
   await writeClipboardText(
-    await formatAnnotationForAgent(sessionId, annotation, allAnnotations, files),
+    await formatCommentsForAgent(sessionId, [], [annotation], allAnnotations, files),
   )
   showCopiedToast('Copied annotation')
-}
-
-async function formatAnnotationForAgent(
-  sessionId: string,
-  annotation: SessionAnnotation,
-  allAnnotations: SessionAnnotation[],
-  files: FileDiffMetadata[],
-  contents = new Map<string, Promise<string | null>>(),
-): Promise<string> {
-  const file = files.find(
-    (candidate) =>
-      candidate.name === annotation.filePath || candidate.prevName === annotation.filePath,
-  )
-  const filePath = annotation.side === 'old'
-    ? file?.prevName ?? annotation.filePath
-    : file?.name ?? annotation.filePath
-  const key = `${annotation.side}:${filePath}`
-  let contentsRequest = contents.get(key)
-  if (contentsRequest == null) {
-    contentsRequest = getFileContents(sessionId, filePath, annotation.side)
-    contents.set(key, contentsRequest)
-  }
-  const fileContents = await contentsRequest
-  const code = truncateCodeLine(fileContents?.split('\n')[annotation.startLine - 1] ?? '')
-  const header = `> ${annotation.filePath}:${annotationPosition(annotation)}: ${code}`
-  const parent = annotation.replyToId == null
-    ? null
-    : allAnnotations.find((candidate) => candidate.id === annotation.replyToId)
-  if (parent != null) {
-    return `${header}\n\n> ${parent.shortId}\n\n${annotation.comment!.trim()}`
-  }
-  return `${header}\n\n${annotation.comment!.trim()}`
-}
-
-async function formatCommentsForAgent(
-  sessionId: string,
-  globalComment: string | null,
-  annotations: SessionAnnotation[],
-  allAnnotations: SessionAnnotation[],
-  files: FileDiffMetadata[],
-): Promise<string> {
-  const contents = new Map<string, Promise<string | null>>()
-  const comments = await Promise.all(annotations.map((annotation) => (
-    formatAnnotationForAgent(sessionId, annotation, allAnnotations, files, contents)
-  )))
-  return [globalComment?.trim(), ...comments].filter(Boolean).join('\n\n')
-}
-
-function annotationPosition(annotation: SessionAnnotation): string {
-  const start = `${annotation.side}:${annotation.startLine}`
-  if (annotation.endSide != null && annotation.endSide !== annotation.side) {
-    return `${start}->${annotation.endSide}:${annotation.endLine}`
-  }
-  return annotation.startLine === annotation.endLine ? start : `${start}-${annotation.endLine}`
-}
-
-function truncateCodeLine(line: string): string {
-  const trimmed = line.trim()
-  return trimmed.length > 100 ? `${trimmed.slice(0, 99)}…` : trimmed
 }
 
 function annotationRangeFromSelection(selection: CodeViewLineSelection): {

@@ -22,14 +22,17 @@ import type {
   PullRequestWorkspace,
   JevFileOrder,
   JevFileOrderResponse,
+  MarkedAnnotation,
   ReviewSession,
   ReviewTarget,
+  SessionAnnotation,
   SessionFreshness,
   SessionUpdatedEvent,
   PiChatEvent,
   PiChatModelChoice,
   PiChatModelSettings,
   SendPiChatInput,
+  SentToChatInput,
 } from '../shared/types.js'
 import {
   JEV_FILE_ORDER_API_KEY_HINT,
@@ -37,6 +40,7 @@ import {
   sessionUsesFullCommitRange,
   targetSupportsStaging,
 } from '../shared/types.js'
+import { annotationPosition } from '../shared/annotationPosition.js'
 import { parsePiChatModelChoice } from '../shared/piChatModel.js'
 import { listPiChatModels } from './piChatModel.js'
 import { pullRequestAllowsReviewEvent } from '../shared/pull-request.js'
@@ -118,6 +122,9 @@ async function getPullRequestDetailsWithConflicts(
   return { ...details, conflictFiles }
 }
 
+/** Enough to recognize the code; the review itself shows the whole range. */
+const MAX_MARKED_CODE_LINES = 12
+
 export class ApiHandler {
   private readonly events = new EventEmitter()
   private readonly avatars = new Map<string, Promise<CachedMedia>>()
@@ -182,6 +189,8 @@ export class ApiHandler {
     const globalCommentMatch = /^\/api\/sessions\/([^/]+)\/global-comments\/([^/]+)$/.exec(url.pathname)
     const globalCommentArchiveMatch =
       /^\/api\/sessions\/([^/]+)\/global-comments\/([^/]+)\/archive$/.exec(url.pathname)
+    const markedAnnotationMatch = /^\/api\/annotations\/([^/]+)$/.exec(url.pathname)
+    const sentToChatMatch = /^\/api\/sessions\/([^/]+)\/sent-to-chat$/.exec(url.pathname)
     const annotationsMatch = /^\/api\/sessions\/([^/]+)\/annotations$/.exec(url.pathname)
     const annotationMatch = /^\/api\/sessions\/([^/]+)\/annotations\/([^/]+)$/.exec(
       url.pathname,
@@ -690,6 +699,19 @@ export class ApiHandler {
       return
     }
 
+    if (method === 'GET' && markedAnnotationMatch != null) {
+      sendJson(response, 200, await this.markedAnnotation(decodeURIComponent(markedAnnotationMatch[1]!)))
+      return
+    }
+
+    if (method === 'POST' && sentToChatMatch != null) {
+      const sessionId = sentToChatMatch[1]!
+      const session = this.store.markSentToChat(sessionId, parseSentToChatInput(await readJson(request)))
+      this.emitSessionUpdate(sessionId)
+      sendJson(response, 200, session)
+      return
+    }
+
     if (method === 'POST' && annotationsMatch != null) {
       const id = annotationsMatch[1] ?? ''
       const input = parseAnnotationInput(await readJson(request))
@@ -961,6 +983,38 @@ export class ApiHandler {
 
   private emitSessionUpdate(sessionId: string): void {
     this.events.emit('session-updated', sessionId)
+  }
+
+  private async markedAnnotation(marker: string): Promise<MarkedAnnotation> {
+    const named = this.store.findMarkedAnnotation(marker)
+    if (named == null) throw new AppError('ANNOTATION_NOT_FOUND', `Annotation not found: ${marker}`, 404)
+    const session = this.store.getSession(named.sessionId)
+    const annotation = session.annotations.find((candidate) => candidate.id === named.replyToId) ?? named
+    return {
+      marker,
+      reviewSessionId: session.id,
+      repositoryRoot: session.repositoryRoot,
+      targetLabel: session.targetLabel,
+      position: annotationPosition(annotation),
+      code: await this.annotatedCode(session, annotation).catch(() => null),
+      annotation,
+      replies: session.annotations.filter((candidate) => candidate.replyToId === annotation.id),
+    }
+  }
+
+  private async annotatedCode(session: ReviewSession, annotation: SessionAnnotation): Promise<string | null> {
+    const { side, startLine } = annotation
+    const resolved = this.store.getResolvedReview(session.id)
+    const snapshotPath = reviewFileSides(resolved.patch, annotation.filePath)[side]
+    if (snapshotPath == null) return null
+    const contents = await readSnapshotFile(
+      session.repositoryRoot,
+      side === 'old' ? resolved.oldSnapshot : resolved.newSnapshot,
+      snapshotPath,
+    )
+    const sameSide = annotation.endSide == null || annotation.endSide === side
+    const endLine = Math.min(sameSide ? annotation.endLine : startLine, startLine + MAX_MARKED_CODE_LINES - 1)
+    return contents?.split('\n').slice(startLine - 1, endLine).join('\n') || null
   }
 
   private async ensureJevFileOrder(sessionId: string): Promise<JevFileOrderResponse> {
@@ -1475,6 +1529,19 @@ function parseAnnotationInput(value: unknown): AddAnnotationInput {
     intent,
     replyToId: object.replyToId == null ? undefined : expectString(object.replyToId, 'replyToId'),
   }
+}
+
+function parseSentToChatInput(value: unknown): SentToChatInput {
+  const object = expectObject(value)
+  const items = (field: 'annotations' | 'globalComments') => {
+    const list = object[field]
+    if (!Array.isArray(list)) throw new AppError('INVALID_INPUT', `${field} must be an array`)
+    return list.map((entry) => {
+      const item = expectObject(entry)
+      return { id: expectString(item.id, 'id'), comment: expectString(item.comment, 'comment') }
+    })
+  }
+  return { annotations: items('annotations'), globalComments: items('globalComments') }
 }
 
 function parseArchiveInput(value: unknown): { archived: boolean } {

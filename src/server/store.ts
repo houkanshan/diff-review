@@ -17,6 +17,7 @@ import type {
   SessionAnnotation,
   SessionGlobalComment,
   SessionSection,
+  SentToChatInput,
   SetSectionInput,
 } from '../shared/types.js'
 import type { ResolvedReview } from './git.js'
@@ -24,6 +25,7 @@ import { AppError } from './errors.js'
 
 interface SessionRow {
   id: string
+  number: number
   repository_root: string
   repository_name: string
   target_json: string
@@ -58,6 +60,7 @@ interface SectionRow {
 }
 
 interface AnnotationRow {
+  review_number: number
   section_prefix: string | null
   id: string
   short_id: string
@@ -75,6 +78,7 @@ interface AnnotationRow {
   archived_at: string | null
   submitted_at: string | null
   viewed_at: string | null
+  sent_to_chat_at: string | null
   created_at: string
   updated_at: string
 }
@@ -85,6 +89,7 @@ interface GlobalCommentRow {
   comment: string
   source: 'user' | 'agent'
   archived_at: string | null
+  sent_to_chat_at: string | null
   created_at: string
   updated_at: string
 }
@@ -107,6 +112,9 @@ interface PiReviewRunRow {
   cleaned_at: string | null
 }
 
+const SELECT_ANNOTATIONS = `SELECT annotations.*, sessions.number AS review_number
+  FROM annotations JOIN sessions ON sessions.id = annotations.session_id`
+
 export class ReviewStore {
   private readonly database: DatabaseSync
   private readonly databasePath: string
@@ -119,6 +127,7 @@ export class ReviewStore {
     this.database.exec(`
       CREATE TABLE IF NOT EXISTS sessions (
         id TEXT PRIMARY KEY,
+        number INTEGER,
         repository_root TEXT NOT NULL,
         repository_name TEXT NOT NULL,
         target_json TEXT NOT NULL,
@@ -160,6 +169,7 @@ export class ReviewStore {
         archived_at TEXT,
         submitted_at TEXT,
         viewed_at TEXT,
+        sent_to_chat_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -208,6 +218,7 @@ export class ReviewStore {
         comment TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('user', 'agent')),
         archived_at TEXT,
+        sent_to_chat_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -244,11 +255,14 @@ export class ReviewStore {
     this.database
       .prepare(`
         INSERT INTO sessions (
-          id, repository_root, repository_name, target_json, target_label,
+          id, number, repository_root, repository_name, target_json, target_label,
           git_command, patch, resolved_json, available_commits_json,
           selected_commit_start, selected_commit_end, ignore_whitespace, revision_base_oid,
           revision_head_oid, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (
+          ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sessions),
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
       `)
       .run(
         id,
@@ -796,10 +810,11 @@ export class ReviewStore {
     const result = this.database
       .prepare(`
         UPDATE annotations
-        SET comment = ?, intent = COALESCE(?, intent), updated_at = ?
+        SET sent_to_chat_at = CASE WHEN comment = ? THEN sent_to_chat_at END,
+            comment = ?, intent = COALESCE(?, intent), updated_at = ?
         WHERE id = ? AND session_id = ? AND source = 'user' AND submitted_at IS NULL
       `)
-      .run(comment, intent ?? null, new Date().toISOString(), annotationId, sessionId)
+      .run(comment, comment, intent ?? null, new Date().toISOString(), annotationId, sessionId)
     if (result.changes === 0) {
       throw new AppError(
         'ANNOTATION_NOT_EDITABLE',
@@ -808,6 +823,32 @@ export class ReviewStore {
       )
     }
     return this.getAnnotation(annotationId)
+  }
+
+  /** Resolves `<shortId>@<review number>`; undefined when it is malformed or names nothing. */
+  findMarkedAnnotation(marker: string): SessionAnnotation | undefined {
+    const match = /^([A-Z][A-Z0-9]{1,11}-\d+)@([1-9]\d{0,14})$/.exec(marker)
+    if (match == null) return undefined
+    const row = this.database
+      .prepare(`${SELECT_ANNOTATIONS} WHERE sessions.number = ? AND annotations.short_id = ?`)
+      .get(Number(match[2]), match[1]!) as unknown as AnnotationRow | undefined
+    return row == null ? undefined : annotationFromRow(row)
+  }
+
+  markSentToChat(sessionId: string, input: SentToChatInput): ReviewSession {
+    this.getSession(sessionId)
+    const now = new Date().toISOString()
+    for (const [table, items] of [
+      ['annotations', input.annotations],
+      ['global_comments', input.globalComments],
+    ] as const) {
+      const update = this.database.prepare(`
+        UPDATE ${table} SET sent_to_chat_at = ?
+        WHERE session_id = ? AND id = ? AND comment = ? AND source = 'user'
+      `)
+      for (const item of items) update.run(now, sessionId, item.id, item.comment)
+    }
+    return this.getSession(sessionId)
   }
 
   archiveAllAnnotations(sessionId: string): ReviewSession {
@@ -867,10 +908,11 @@ export class ReviewStore {
     const result = this.database
       .prepare(`
         UPDATE global_comments
-        SET comment = ?, updated_at = ?
+        SET sent_to_chat_at = CASE WHEN comment = ? THEN sent_to_chat_at END,
+            comment = ?, updated_at = ?
         WHERE id = ? AND session_id = ? AND source = 'user'
       `)
-      .run(comment, new Date().toISOString(), commentId, sessionId)
+      .run(comment, comment, new Date().toISOString(), commentId, sessionId)
     if (result.changes === 0) {
       throw new AppError(
         'GLOBAL_COMMENT_NOT_EDITABLE',
@@ -911,7 +953,7 @@ export class ReviewStore {
 
   private getAnnotation(id: string): SessionAnnotation {
     const row = this.database
-      .prepare('SELECT * FROM annotations WHERE id = ?')
+      .prepare(`${SELECT_ANNOTATIONS} WHERE annotations.id = ?`)
       .get(id) as unknown as AnnotationRow | undefined
     if (row == null) throw new AppError('ANNOTATION_NOT_FOUND', `Annotation not found: ${id}`, 404)
     return annotationFromRow(row)
@@ -919,7 +961,8 @@ export class ReviewStore {
 
   private annotationsForSession(sessionId: string): SessionAnnotation[] {
     const rows = this.database
-      .prepare('SELECT * FROM annotations WHERE session_id = ? ORDER BY created_at ASC, rowid ASC')
+      .prepare(`${SELECT_ANNOTATIONS} WHERE annotations.session_id = ?
+        ORDER BY annotations.created_at ASC, annotations.rowid ASC`)
       .all(sessionId) as unknown as AnnotationRow[]
     return rows.map(annotationFromRow)
   }
@@ -1003,6 +1046,20 @@ export class ReviewStore {
     if (!columns.some((column) => column.name === 'jev_file_order_json')) {
       this.database.exec('ALTER TABLE sessions ADD COLUMN jev_file_order_json TEXT')
     }
+    if (!columns.some((column) => column.name === 'number')) {
+      this.database.exec('ALTER TABLE sessions ADD COLUMN number INTEGER')
+    }
+    // Also numbers sessions created by an older daemon that did not know this column.
+    this.database.exec(`
+      BEGIN IMMEDIATE;
+      UPDATE sessions SET number = numbered.number FROM (
+        SELECT id, ROW_NUMBER() OVER (ORDER BY created_at, rowid)
+          + (SELECT COALESCE(MAX(number), 0) FROM sessions) AS number
+        FROM sessions WHERE number IS NULL
+      ) AS numbered WHERE sessions.id = numbered.id;
+      CREATE UNIQUE INDEX IF NOT EXISTS sessions_number ON sessions(number);
+      COMMIT;
+    `)
     const rows = this.database
       .prepare(`
         SELECT id, target_json, resolved_json, revision_base_oid, revision_head_oid
@@ -1048,6 +1105,9 @@ export class ReviewStore {
     if (!columns.some((column) => column.name === 'viewed_at')) {
       this.database.exec('ALTER TABLE annotations ADD COLUMN viewed_at TEXT')
     }
+    if (!columns.some((column) => column.name === 'sent_to_chat_at')) {
+      this.database.exec('ALTER TABLE annotations ADD COLUMN sent_to_chat_at TEXT')
+    }
     if (!columns.some((column) => column.name === 'reply_to_id')) {
       this.database.exec(
         'ALTER TABLE annotations ADD COLUMN reply_to_id TEXT REFERENCES annotations(id) ON DELETE CASCADE',
@@ -1081,6 +1141,12 @@ export class ReviewStore {
   }
 
   private migrateGlobalCommentsTable(): void {
+    const columns = this.database
+      .prepare('PRAGMA table_info(global_comments)')
+      .all() as unknown as { name: string }[]
+    if (!columns.some((column) => column.name === 'sent_to_chat_at')) {
+      this.database.exec('ALTER TABLE global_comments ADD COLUMN sent_to_chat_at TEXT')
+    }
     const sessions = this.database
       .prepare(`
         SELECT id, global_comment, global_comment_source, global_comment_archived_at,
@@ -1133,6 +1199,7 @@ export class ReviewStore {
     const resolved = JSON.parse(row.resolved_json) as Omit<ResolvedReview, 'patch'>
     return {
       id: row.id,
+      number: row.number,
       repositoryRoot: row.repository_root,
       repositoryName: row.repository_name,
       target: JSON.parse(row.target_json) as ReviewTarget,
@@ -1204,6 +1271,7 @@ function annotationFromRow(row: AnnotationRow): SessionAnnotation {
   return {
     id: row.id,
     shortId: row.short_id,
+    marker: `${row.short_id}@${row.review_number}`,
     sectionPrefix: row.section_prefix,
     sessionId: row.session_id,
     filePath: row.file_path,
@@ -1219,6 +1287,7 @@ function annotationFromRow(row: AnnotationRow): SessionAnnotation {
     archivedAt: row.archived_at,
     submittedAt: row.submitted_at,
     viewedAt: row.viewed_at,
+    sentToChatAt: row.sent_to_chat_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -1231,6 +1300,7 @@ function globalCommentFromRow(row: GlobalCommentRow): SessionGlobalComment {
     comment: row.comment,
     source: row.source,
     archivedAt: row.archived_at,
+    sentToChatAt: row.sent_to_chat_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

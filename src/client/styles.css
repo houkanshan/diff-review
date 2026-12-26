@@ -4668,6 +4668,22 @@ body.resizing-panels * {
   place-items: center;
 }
 
+.annotation-action-button.is-sent { color: var(--green); }
+
+.icon-button.send-to-chat {
+  display: inline-flex;
+  width: auto;
+  min-width: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.send-to-chat-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .annotation-action-button svg {
   width: 13px;
   height: 13px;

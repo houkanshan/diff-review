@@ -99,13 +99,14 @@ Alternatively, copy the session ID from the browser. Build a narrative with sect
 diff-review section set drs_abc123 RETRY --order 10 --body "Retry now covers every 5xx"
 diff-review annotation add drs_abc123 RETRY --file src/retry.ts --new-line 42-48 --body "The retry condition now includes every 5xx response"
 diff-review annotation update drs_abc123 RETRY-1 --body "Updated explanation, preserving replies"
+diff-review annotation show RETRY-1@812
 diff-review section set drs_abc123 RETRY --order 9.5
 diff-review section list drs_abc123 --json
 ```
 
 Section prefixes use 2–12 uppercase letters/digits, starting with a letter. `section set` is a partial upsert: supply a body when creating a section; later calls change only supplied fields. Order is a finite number sorted ascending, including decimals. Omitted order defaults to max + 10 (first: 10) on creation and stays unchanged on update. Ties retain creation order.
 
-Use `--body` or `--body-file <path>` (`-` for stdin), not both. Inline notes require exactly one of `--new-line` or `--old-line` (`42` or `42-48`, inclusive). New section notes receive stable IDs such as RETRY-1; counters are not reused after deletion. `annotation update` changes an existing agent note's body only, preserving its anchor and replies. Repeating `annotation add` creates another note; do not blindly retry uncertain writes.
+Use `--body` or `--body-file <path>` (`-` for stdin), not both. Inline notes require exactly one of `--new-line` or `--old-line` (`42` or `42-48`, inclusive). New section notes receive stable IDs such as RETRY-1; counters are not reused after deletion. Short IDs repeat across reviews, so output also gives a marker such as RETRY-1@812 (`marker` in JSON) that names one annotation everywhere; `annotation show` prints it with its code and replies. In a host with a chat, such as Pi Monitor, send buttons deliver your comments to that chat with these markers. `annotation update` changes an existing agent note's body only, preserving its anchor and replies. Repeating `annotation add` creates another note; do not blindly retry uncertain writes.
 
 The UI interleaves section overviews and files. A file appears once, under its earliest ordered referencing section; later sections link to their annotations on that file. Changing section order may relocate shared files. Unreferenced files appear at the end. Old notes remain ungrouped without changing IDs or replies.
 

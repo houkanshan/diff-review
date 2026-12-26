@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { pageReveal } from '../src/client/revealChannel'
 import {
+  getEmbedChat,
   installEmbedBridge,
   isAllowedEmbedParentOrigin,
   publishEmbedLocation,
@@ -75,6 +77,38 @@ describe('Diff Review embed bridge', () => {
     expect(parent.postMessage).not.toHaveBeenCalled()
     setEmbedOrigins(['https://monitor.example.test'])
     expect(parent.postMessage).toHaveBeenCalledWith({ type: 'diff-review:location', nonce: 'early', href: 'https://review.example.test/s/one' }, 'https://monitor.example.test')
+  })
+
+  it('sends to the parent chat and matches each result by nonce and request', async () => {
+    let receive: ((event: MessageEvent) => void) | undefined
+    const parent = { postMessage: vi.fn() }
+    vi.stubGlobal('window', {
+      parent, location: { href: 'http://127.0.0.1:47658/s/drs_abc' },
+      addEventListener: (_type: string, callback: (event: MessageEvent) => void) => { receive = callback },
+    })
+    installEmbedBridge()
+    const origin = 'http://127.0.0.1:4899'
+    const dispatch = (data: unknown, source: unknown = parent) => receive?.({ source, origin, data } as unknown as MessageEvent)
+    dispatch({ type: 'pi-monitor:diff-review-connect', nonce: 'n1' })
+    expect(getEmbedChat()).toBeNull()
+    dispatch({ type: 'pi-monitor:diff-review-connect', nonce: 'n2', chat: true })
+    const send = getEmbedChat()!
+    const results = [send('first'), send('second'), send('third')].map((sent) => sent.then(() => 'sent', (error: Error) => error.message))
+    const requests = parent.postMessage.mock.calls.map(([data]) => data).filter((data) => data.type === 'diff-review:send-to-chat')
+    expect(requests.map((data) => [data.nonce, data.message])).toEqual([['n2', 'first'], ['n2', 'second'], ['n2', 'third']])
+    const result = (index: number, extra = {}) => ({ type: 'pi-monitor:diff-review-chat-result', nonce: 'n2', requestId: requests[index].requestId, ...extra })
+    dispatch({ ...result(0, { error: 'spoofed' }), nonce: 'n1' })
+    dispatch(result(0, { error: 'spoofed' }), {})
+    dispatch(result(1, { error: 'Session is read-only' }))
+    dispatch(result(0))
+    dispatch({ type: 'pi-monitor:diff-review-connect', nonce: 'n3', chat: true })
+    expect(await Promise.all(results)).toEqual(['sent', 'Session is read-only', 'The connection to the chat was reset.'])
+
+    dispatch({ type: 'pi-monitor:diff-review-reveal', nonce: 'n2', reviewSessionId: 'drs_abc', shortId: 'DRAFT-4' })
+    expect(pageReveal.get()).toBeNull()
+    dispatch({ type: 'pi-monitor:diff-review-reveal', nonce: 'n3', reviewSessionId: 'drs_abc', shortId: 'DRAFT-4' })
+    expect(pageReveal.get()).toEqual({ sessionId: 'drs_abc', shortId: 'DRAFT-4' })
+    pageReveal.done(pageReveal.get()!)
   })
 
   it('binds replies to the loopback parent source, origin, and nonce', () => {

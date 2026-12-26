@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import type {
   ApiErrorShape,
+  MarkedAnnotation,
   ReviewSession,
   ReviewTarget,
   SessionAnnotation,
@@ -83,7 +84,7 @@ async function main(): Promise<void> {
     const result = await addAnnotation(args.slice(1))
     if (result.json) console.log(JSON.stringify(result.payload, null, 2))
     else if (result.kind === 'global') console.log(`Added global comment ${result.payload.id}`)
-    else console.log(`Added annotation ${result.payload.shortId} (${result.payload.id})`)
+    else console.log(`Added annotation [${result.payload.marker}] (${result.payload.id})`)
     return
   }
 
@@ -113,18 +114,22 @@ function setupSkill(): void {
   console.log(`Installed explain-diff skill to ${destination}`)
 }
 
-async function createSession(args: string[]): Promise<{ session: ReviewSession; json: boolean; url: string }> {
-  let browserUrl = API_URL
-  if (process.env.DIFF_REVIEW_PUBLIC_ORIGIN) {
-    try {
-      browserUrl = browserOrigin(process.env.DIFF_REVIEW_PUBLIC_ORIGIN)
-    } catch {
-      throw new AppError('INVALID_CONFIGURATION', 'DIFF_REVIEW_PUBLIC_ORIGIN must be an HTTP(S) origin without path, credentials, query or fragment')
-    }
-    if (!configuredToken()) {
-      throw new AppError('INVALID_CONFIGURATION', 'DIFF_REVIEW_PUBLIC_ORIGIN requires a token')
-    }
+function browserUrlBase(): string {
+  if (!process.env.DIFF_REVIEW_PUBLIC_ORIGIN) return API_URL
+  let origin: string
+  try {
+    origin = browserOrigin(process.env.DIFF_REVIEW_PUBLIC_ORIGIN)
+  } catch {
+    throw new AppError('INVALID_CONFIGURATION', 'DIFF_REVIEW_PUBLIC_ORIGIN must be an HTTP(S) origin without path, credentials, query or fragment')
   }
+  if (!configuredToken()) {
+    throw new AppError('INVALID_CONFIGURATION', 'DIFF_REVIEW_PUBLIC_ORIGIN requires a token')
+  }
+  return origin
+}
+
+async function createSession(args: string[]): Promise<{ session: ReviewSession; json: boolean; url: string }> {
+  const browserUrl = browserUrlBase()
   await ensureDaemon()
   const parsed = parseArgs(args)
   const repositoryPath = stringFlag(parsed, 'repo') ?? process.cwd()
@@ -212,9 +217,34 @@ function bodyFromFlags(args: ParsedArgs, required: boolean): string | undefined 
   return result
 }
 
+async function showAnnotation(parsed: ParsedArgs): Promise<void> {
+  const marker = parsed.positionals[1]?.replace(/^\[(.*)\]$/, '$1')
+  if (!marker) throw new AppError('INVALID_ARGUMENTS', 'annotation show requires a marker such as RETRY-1@812')
+  const browserUrl = browserUrlBase()
+  await ensureDaemon()
+  const found = await requestJson<MarkedAnnotation>(`/api/annotations/${encodeURIComponent(marker)}`)
+  const { annotation } = found
+  const url = `${browserUrl}/s/${found.reviewSessionId}?annotation=${annotation.shortId}`
+  if (booleanFlag(parsed, 'json')) {
+    console.log(JSON.stringify({ ...found, url }, null, 2))
+    return
+  }
+  console.log([
+    `[${annotation.marker}] ${annotation.filePath}:${found.position}`,
+    `Repository: ${found.repositoryRoot} (${found.targetLabel})`,
+    `Open: ${url}`,
+    ...(found.code == null ? [] : ['', ...found.code.split('\n').map((line) => `> ${line}`)]),
+    ...[annotation, ...found.replies].flatMap((item) => ['', `${item.source} (${item.shortId}):`, item.comment ?? '']),
+  ].join('\n'))
+}
+
 async function runNarrativeCommand(kind: string, args: string[]): Promise<void> {
   const parsed = parseArgs(args)
   rejectImportanceFlag(parsed)
+  if (kind === 'annotation' && parsed.positionals[0] === 'show') {
+    await showAnnotation(parsed)
+    return
+  }
   const [action, sessionId, identifier] = parsed.positionals
   if (!sessionId) throw new AppError('INVALID_ARGUMENTS', `${kind} requires an action and session ID`)
   const base = `/api/sessions/${encodeURIComponent(sessionId)}`
@@ -253,7 +283,7 @@ async function runNarrativeCommand(kind: string, args: string[]): Promise<void> 
     method = 'PATCH'
     input = { body: bodyFromFlags(parsed, true) }
   } else {
-    throw new AppError('INVALID_ARGUMENTS', 'Use section set|list or annotation add|update')
+    throw new AppError('INVALID_ARGUMENTS', 'Use section set|list or annotation add|update|show')
   }
   await ensureDaemon()
   const result = await requestJson<SessionSection | SessionSection[] | SessionAnnotation>(
@@ -261,7 +291,7 @@ async function runNarrativeCommand(kind: string, args: string[]): Promise<void> 
   )
   if (booleanFlag(parsed, 'json')) console.log(JSON.stringify(result, null, 2))
   else if (Array.isArray(result)) console.log(result.map((section) => `${section.prefix} (${section.order})\n${section.body}`).join('\n\n'))
-  else if ('shortId' in result) console.log(`Annotation ${result.shortId} (${result.id})`)
+  else if ('shortId' in result) console.log(`Annotation [${result.marker}] (${result.id})`)
   else console.log(`Section ${result.prefix} (${result.order})`)
 }
 
@@ -417,6 +447,7 @@ function printHelp(): void {
   diff-review section list <session-id> [--json]
   diff-review annotation add <session-id> <PREFIX> --file <path> (--old-line <line[-end]> | --new-line <line[-end]>) (--body <text> | --body-file <path|->) [--json]
   diff-review annotation update <session-id> <shortId> (--body <text> | --body-file <path|->) [--json]
+  diff-review annotation show <marker> [--json]    (marker such as RETRY-1@812)
 
 Examples:
   diff-review

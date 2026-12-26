@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { pageReveal, type RevealChannel } from './revealChannel'
 import { browserRouter, type AppRouter } from './router'
 
 /**
@@ -19,6 +20,10 @@ export interface HostEnvironment {
   /** Element that owns single-key shortcuts; `undefined` listens on the whole document. */
   hotkeyTarget: HTMLElement | undefined
   onSearchChange?(openSearch: (() => void) | null): void
+  /** Delivers a message to the host's chat; rejects when it was not accepted. */
+  onSendToChat?(message: string): Promise<void>
+  /** Annotations the host asked to show. */
+  reveal: RevealChannel
 }
 
 export const standaloneEnvironment: HostEnvironment = {
@@ -29,6 +34,7 @@ export const standaloneEnvironment: HostEnvironment = {
   layoutElement: null,
   portalContainer: undefined,
   hotkeyTarget: undefined,
+  reveal: pageReveal,
 }
 
 export const HostEnvironmentContext = createContext<HostEnvironment>(standaloneEnvironment)
