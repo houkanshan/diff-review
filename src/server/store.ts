@@ -389,6 +389,26 @@ export class ReviewStore {
     return this.sessionFromRow(row)
   }
 
+  /**
+   * Deletes reviews last updated or used before `cutoff` that hold nothing but a saved diff.
+   * The newest review always stays: new numbers continue from the highest one, so
+   * deleting it would let a later review reuse a number that chat markers refer to.
+   */
+  deleteUnusedSessions(cutoff: string): number {
+    return Number(this.database
+      .prepare(`
+        DELETE FROM sessions
+        WHERE MAX(updated_at, COALESCE(last_used_at, '')) < ?
+          AND number < (SELECT MAX(number) FROM sessions)
+          AND COALESCE(global_comment, '') = '' AND COALESCE(agent_global_comment, '') = ''
+          AND NOT EXISTS (SELECT 1 FROM annotations WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM global_comments WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM sections WHERE session_id = sessions.id)
+          AND NOT EXISTS (SELECT 1 FROM pi_review_runs WHERE session_id = sessions.id)
+      `)
+      .run(cutoff).changes)
+  }
+
   createPiReviewRun(
     sessionId: string,
     worktreePath: string,
@@ -876,6 +896,7 @@ export class ReviewStore {
     this.database
       .prepare('UPDATE sessions SET viewed_files_json = ? WHERE id = ?')
       .run(JSON.stringify([...viewedFiles]), sessionId)
+    this.markUsed(sessionId)
     return this.getSession(sessionId)
   }
 
@@ -946,6 +967,14 @@ export class ReviewStore {
     if (result.changes === 0) {
       throw new AppError('ANNOTATION_NOT_FOUND', `Annotation not found: ${annotationId}`, 404)
     }
+    this.markUsed(sessionId)
+  }
+
+  /** Postpones automatic deletion. `updated_at` stays as is: clients key cached diffs by it. */
+  private markUsed(sessionId: string): void {
+    this.database
+      .prepare('UPDATE sessions SET last_used_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), sessionId)
   }
 
   private getAnnotation(id: string): SessionAnnotation {
@@ -1018,6 +1047,9 @@ export class ReviewStore {
       this.database.exec(
         "UPDATE sessions SET global_comment_source = 'user' WHERE global_comment IS NOT NULL",
       )
+    }
+    if (!columns.some((column) => column.name === 'last_used_at')) {
+      this.database.exec('ALTER TABLE sessions ADD COLUMN last_used_at TEXT')
     }
     if (!columns.some((column) => column.name === 'global_comment_archived_at')) {
       this.database.exec('ALTER TABLE sessions ADD COLUMN global_comment_archived_at TEXT')

@@ -9,6 +9,7 @@ import {
 } from '@pierre/diffs'
 
 import { loadReviewFilePair } from './fileContents'
+import { sectionBarHeight } from './SectionStickyBar'
 import {
   computeScopeIndex,
   enclosingScopes,
@@ -228,15 +229,16 @@ function measure(
 ): PinnedLayout | null {
   const scrollerRect = scroller.getBoundingClientRect()
   const hostRect = host.getBoundingClientRect()
+  const visibleTop = scrollerRect.top + sectionBarHeight(scroller)
   for (const node of scroller.querySelectorAll<HTMLElement>('diff-review-diffs')) {
     const rect = node.getBoundingClientRect()
-    if (rect.bottom <= scrollerRect.top || rect.top >= scrollerRect.bottom) continue
-    // Only the file crossing the top edge pins scopes.
-    if (rect.top > scrollerRect.top + 1) continue
+    if (rect.bottom <= visibleTop || rect.top >= scrollerRect.bottom) continue
+    // Only the file crossing the top edge (below any section bar) pins scopes.
+    if (rect.top > visibleTop + 1) continue
     const root = node.shadowRoot
     if (root == null) continue
     const header = root.querySelector<HTMLElement>('[data-diffs-header]')
-    const headerBottom = header?.getBoundingClientRect().bottom ?? scrollerRect.top
+    const headerBottom = header?.getBoundingClientRect().bottom ?? visibleTop
     const fileId = fileIdOf(node)
     const file = fileId == null ? undefined : files.get(fileId)
     if (fileId == null || file == null) return null
@@ -244,7 +246,7 @@ function measure(
     const scopes = requestScopes(file)
     if (scopes == null) return null
     const columns: PinnedColumn[] = []
-    const areaTop = Math.max(scrollerRect.top, Math.min(headerBottom, rect.bottom))
+    const areaTop = Math.max(visibleTop, Math.min(headerBottom, rect.bottom))
     const areaBottom = Math.min(rect.bottom, scrollerRect.bottom)
     for (const code of root.querySelectorAll<HTMLElement>('[data-code]')) {
       const column = measureColumn(code, scopes, areaTop, areaBottom, scrollerRect, hostRect)

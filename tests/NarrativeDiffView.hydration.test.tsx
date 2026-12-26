@@ -54,7 +54,7 @@ describe('narrative navigation during in-place hydration', () => {
       items: [{ type: 'diff', id: file.name, fileDiff: file, collapsed: false }],
       options: {}, selection: null,
       onSelectionChange: vi.fn(), onSelectionEnd: vi.fn(), onVisibleFileChange: vi.fn(), onPostRender: vi.fn(),
-      renderOverview: () => null, renderHeaderFilenameSuffix: () => null,
+      renderOverview: () => null, renderSectionBar: () => null, renderHeaderFilenameSuffix: () => null,
       renderHeaderMetadata: () => null, renderAnnotation: () => null,
     }
     renderToStaticMarkup(<NarrativeDiffView {...input} />)
@@ -90,7 +90,7 @@ describe('narrative navigation during in-place hydration', () => {
     expect(file.isPartial).toBe(true)
     expect(expandHunk).toHaveBeenCalledExactlyOnceWith(0, 'down', 41)
     expect(getLinePosition).not.toHaveBeenCalled()
-    expect(scroller.scrollTop).toBe(992)
+    expect(scroller.scrollTop).toBe(972)
 
     finishHydration()
     expect(await hydration).toBe(file)

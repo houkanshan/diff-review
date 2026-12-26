@@ -2884,35 +2884,153 @@ body.resizing-panels * {
   --diffs-gap-block: 6px;
 }
 
-.narrative-overview {
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
+.has-section-bar {
+  --section-bar-height: 28px;
+  scroll-padding-top: var(--section-bar-height);
 }
 
-.narrative-overview-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 12px;
+/* The title floats: the first text line continues beside it and later lines use the full width. */
+.narrative-overview {
+  display: flow-root;
+  flex: none;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .narrative-overview-title {
+  float: left;
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
+  gap: 8px;
+  /* Exactly one line, or the second text line would be indented too. */
+  height: 20px;
+  max-width: calc(100% - 36px);
+  margin-right: 12px;
 }
 
-.narrative-overview-title .section-stats {
-  font-size: 13px;
+.narrative-overview .section-stats,
+.section-sticky .section-stats {
+  font-size: 12px;
 }
 
-.narrative-overview h2 {
-  font-size: 16px;
+.narrative-overview-title h2 {
   margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.narrative-overview .icon-button,
+.section-sticky .icon-button {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+}
+
+.narrative-overview .icon-button {
+  float: right;
+  margin: -1px 0 0 12px;
+}
+
+.narrative-overview .icon-button svg,
+.section-sticky .icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.narrative-overview .markdown-body {
+  padding: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.narrative-overview .markdown-body > * { margin-block: 0 4px; }
+.narrative-overview .markdown-body > :last-child { margin-bottom: 0; }
+.narrative-overview .markdown-body > :first-child:not(p, h1, h2, h3, h4, h5, h6) { clear: both; }
+.narrative-overview .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.narrative-references {
+  clear: both;
+  margin: 4px 0 0;
+  padding-left: 1.6em;
+}
+
+/* Zero-height, so pinning never shifts the diff below. */
+.section-sticky {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  flex: none;
+  height: 0;
+}
+
+.section-sticky-clip {
+  height: var(--section-bar-height);
+  overflow: hidden;
+}
+
+.section-sticky-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--section-bar-height);
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.section-sticky-title {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.section-sticky-title > strong {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-sticky-title .section-stats { flex: none; }
+
+.section-sticky-lead {
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  color: var(--text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-sticky-lead code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
 }
 
 .narrative-references button {
@@ -2958,7 +3076,7 @@ body.resizing-panels * {
 
 .difftastic-file-header {
   position: sticky;
-  top: 0;
+  top: var(--section-bar-height, 0px);
   z-index: 2;
   display: flex;
   align-items: center;

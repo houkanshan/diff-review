@@ -49,6 +49,7 @@ import {
 import { ReviewStore } from './store.js'
 
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000
+const UNUSED_REVIEW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000
 const RPC_COMMAND_TIMEOUT_MS = 30_000
 /** Idle Pi RPC processes exit after this long; the next message resumes the saved session. */
@@ -107,9 +108,13 @@ export class PiReviewRunner {
   ) {}
 
   initialize(): void {
-    void this.reconcileAndCleanup()
+    // An unhandled rejection would stop the daemon; the next interval retries instead.
+    const runCleanup = () => void this.reconcileAndCleanup().catch((error: unknown) => {
+      console.error('diff-review cleanup failed:', error)
+    })
+    runCleanup()
     void listPiChatModels()
-    this.cleanupTimer = setInterval(() => void this.reconcileAndCleanup(), CLEANUP_INTERVAL_MS)
+    this.cleanupTimer = setInterval(runCleanup, CLEANUP_INTERVAL_MS)
     this.cleanupTimer.unref()
   }
 
@@ -346,6 +351,7 @@ export class PiReviewRunner {
     for (const run of this.store.listPiReviewRunsEligibleForCleanup(new Date().toISOString())) {
       await this.cleanup(run)
     }
+    this.store.deleteUnusedSessions(new Date(Date.now() - UNUSED_REVIEW_RETENTION_MS).toISOString())
   }
 
   private isBusy(sessionId: string): boolean {

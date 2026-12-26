@@ -115,7 +115,7 @@ The UI interleaves section overviews and files. A file appears once, under its e
 
 Legacy `annotate --comment` remains available for ungrouped line notes and global comments. Importance writes are rejected; historical importance values no longer affect ordering or line wash.
 
-Diff comments default to local annotations stored in `~/.diff-review/reviews.db`; set `DIFF_REVIEW_DATA_DIR` to use another directory. On a pull request, select **Review comment** while adding or editing a comment to queue that user comment for GitHub. **Submit review** publishes the queued user comments with the review; agent annotations always stay local.
+Diff comments default to local annotations stored in `~/.diff-review/reviews.db`; set `DIFF_REVIEW_DATA_DIR` to use another directory. Reviews not updated or used for 30 days are deleted automatically if they have no comments, sections, or Chat runs; their links stop working. Marking files as viewed or deleting a comment counts as use. The newest review is always kept so review numbers are never reused. On a pull request, select **Review comment** while adding or editing a comment to queue that user comment for GitHub. **Submit review** publishes the queued user comments with the review; agent annotations always stay local.
 
 ## Chat
 
