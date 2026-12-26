@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { PiReviewRunner } from '../src/server/pi.js'
 import { ReviewStore } from '../src/server/store.js'
@@ -20,9 +20,9 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }))
 
 function createReview() {
   return store.createSession('/repo', 'repo', { kind: 'unstaged' }, {
-    label: 'Changes', gitCommand: 'git diff', patch: '', commits: [], files: [],
-    oldSnapshot: { kind: 'index' }, newSnapshot: { kind: 'worktree' },
-  } as unknown as Parameters<ReviewStore['createSession']>[3], false)
+    label: 'Changes', gitCommand: 'git diff', patch: '', commits: [],
+    oldSnapshot: { kind: 'index', id: 'index' }, newSnapshot: { kind: 'worktree', id: 'worktree' },
+  }, false)
 }
 
 function age(id: string, days: number) {
@@ -73,4 +73,24 @@ test('periodic cleanup deletes only old reviews that hold nothing but a diff', a
   const numbers = new DatabaseSync(path.join(directory, 'reviews.db'))
   expect(numbers.prepare('SELECT MAX(number) AS number FROM sessions').get()).toEqual({ number: 9 })
   numbers.close()
+})
+
+test('a failed cleanup is logged and the next interval tries again', async () => {
+  vi.useFakeTimers()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const remove = vi.spyOn(store, 'deleteUnusedSessions').mockImplementationOnce(() => {
+    throw new Error('database is locked')
+  })
+  const runner = new PiReviewRunner(store, () => undefined)
+  try {
+    runner.initialize()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(log).toHaveBeenCalledWith('diff-review cleanup failed:', expect.objectContaining({ message: 'database is locked' }))
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000)
+    expect(remove).toHaveBeenCalledTimes(2)
+  } finally {
+    runner.close()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
 })

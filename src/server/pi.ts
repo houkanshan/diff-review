@@ -108,9 +108,13 @@ export class PiReviewRunner {
   ) {}
 
   initialize(): void {
-    void this.reconcileAndCleanup()
+    // An unhandled rejection would stop the daemon; the next interval retries instead.
+    const runCleanup = () => void this.reconcileAndCleanup().catch((error: unknown) => {
+      console.error('diff-review cleanup failed:', error)
+    })
+    runCleanup()
     void listPiChatModels()
-    this.cleanupTimer = setInterval(() => void this.reconcileAndCleanup(), CLEANUP_INTERVAL_MS)
+    this.cleanupTimer = setInterval(runCleanup, CLEANUP_INTERVAL_MS)
     this.cleanupTimer.unref()
   }
 
