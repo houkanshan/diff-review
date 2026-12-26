@@ -117,6 +117,7 @@ import {
 
 import { annotationPosition } from '../shared/annotationPosition'
 import { formatCommentsForAgent } from './annotationMessage'
+import type { RevealTarget } from './revealChannel'
 import { ChatSendContext, useChatSend, useChatSendContext } from './ChatSend'
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
@@ -352,13 +353,19 @@ export default function App() {
     setRoute(next)
   }, [router])
 
-  // A workspace already showing the review handles the request first (child effects run earlier).
+  // A workspace already showing the review claims the request first (child effects run earlier).
   const revealTarget = useSyncExternalStore(reveal.subscribe, reveal.get)
+  const routedReveal = useRef<object | null>(null)
   useEffect(() => {
     if (revealTarget == null || reveal.get() !== revealTarget) return
     const shown = route.kind === 'session' ? route.sessionId
       : route.kind === 'pull-requests' ? route.revisionId : null
-    if (shown !== revealTarget.sessionId) openSession(revealTarget.sessionId)
+    const routed = routedReveal.current === revealTarget
+    routedReveal.current = revealTarget
+    if (shown === revealTarget.sessionId) return
+    // Navigate once; a later route change means the reader went elsewhere.
+    if (routed) reveal.done(revealTarget)
+    else openSession(revealTarget.sessionId)
   }, [openSession, reveal, revealTarget, route])
 
   if (route.kind === 'root') {
@@ -2007,7 +2014,7 @@ function ReviewWorkspace({
     return () => target.removeEventListener('keydown', onCopy as EventListener)
   }, [copyHumanComments, hasHumanComments, host])
 
-  const chatSend = useChatSend(session, parsedFiles, onSessionChange)
+  const chatSend = useChatSend(session, parsedFiles)
   const unsentAnnotations = humanAnnotations.filter((annotation) => annotation.sentToChatAt == null)
   const unsentGlobalComments = humanGlobalComments.filter((comment) => comment.sentToChatAt == null)
   const unsentCount = unsentAnnotations.length + unsentGlobalComments.length
@@ -2150,11 +2157,18 @@ function ReviewWorkspace({
 
   // Show an annotation requested by a host or a link, once this workspace can scroll to it.
   const revealTarget = useSyncExternalStore(host.reveal.subscribe, host.reveal.get)
-  const revealReloaded = useRef<object | null>(null)
+  const [pendingReveal, setPendingReveal] = useState<RevealTarget & { reloaded?: boolean } | null>(null)
+  const reloadingReveal = useRef<object | null>(null)
+  useEffect(() => {
+    if (revealTarget == null || revealTarget.sessionId !== session.id) return
+    // Claimed at once, so the page neither navigates for it nor offers it to another workspace.
+    host.reveal.done(revealTarget)
+    setPendingReveal(revealTarget)
+  }, [host.reveal, revealTarget, session.id])
   const revealLatest = useRef({ navigateToAnnotation, diffLocator })
   revealLatest.current = { navigateToAnnotation, diffLocator }
   const stopSettling = useRef<() => void>(() => {})
-  useEffect(() => () => stopSettling.current(), [])
+  useEffect(() => () => stopSettling.current(), [session.id])
   // A freshly opened review keeps changing height, which can clamp or displace a single scroll:
   // repeat the navigation until the line stays in view, unless the reader takes over.
   const navigateUntilSettled = useCallback((annotation: SessionAnnotation) => {
@@ -2197,23 +2211,30 @@ function ReviewWorkspace({
     frame = window.requestAnimationFrame(check)
   }, [parsedFiles])
   useEffect(() => {
-    if (revealTarget == null || revealTarget.sessionId !== session.id) return
-    const named = session.annotations.find((annotation) => annotation.shortId === revealTarget.shortId)
+    if (pendingReveal == null) return
+    if (pendingReveal.sessionId !== session.id) {
+      setPendingReveal(null)
+      return
+    }
+    const named = session.annotations.find((annotation) => annotation.shortId === pendingReveal.shortId)
     const annotation = session.annotations.find((candidate) => candidate.id === named?.replyToId) ?? named
-    if (annotation == null && revealReloaded.current !== revealTarget) {
-      // The note may be newer than this copy of the session.
-      revealReloaded.current = revealTarget
-      void onReloadRef.current().catch(() => undefined)
+    if (annotation == null && !pendingReveal.reloaded) {
+      // The note may be newer than this copy of the session; decide after one reload settles.
+      if (reloadingReveal.current === pendingReveal) return
+      reloadingReveal.current = pendingReveal
+      void onReloadRef.current().catch(() => undefined).then(() => {
+        setPendingReveal((current) => current === pendingReveal ? { ...pendingReveal, reloaded: true } : current)
+      })
       return
     }
     if (annotation == null) {
-      host.reveal.done(revealTarget)
-      showCopiedToast(`${revealTarget.shortId} is no longer in this review`, 6000)
+      setPendingReveal(null)
+      showCopiedToast(`${pendingReveal.shortId} is no longer in this review`, 6000)
       return
     }
     if (pullRequest != null) switchPullRequestView('diff')
     if (!parsedFiles.some((file) => file.name === fileIdForAnnotation(annotation, parsedFiles))) {
-      host.reveal.done(revealTarget)
+      setPendingReveal(null)
       showCopiedToast(`${annotation.shortId} is outside the selected commits`, 6000)
       return
     }
@@ -2225,7 +2246,7 @@ function ReviewWorkspace({
         frame = window.requestAnimationFrame(tick)
         return
       }
-      host.reveal.done(revealTarget)
+      setPendingReveal(null)
       navigateUntilSettled(annotation)
       if (annotation.archivedAt != null) showCopiedToast(`${annotation.shortId} is archived`, 4000)
       else {
@@ -2237,7 +2258,7 @@ function ReviewWorkspace({
     }
     frame = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(frame)
-  }, [host.reveal, narrativeMode, navigateUntilSettled, parsedFiles, pullRequest != null, renderer, revealTarget, session.annotations, session.id, switchPullRequestView])
+  }, [narrativeMode, navigateUntilSettled, parsedFiles, pendingReveal, pullRequest != null, renderer, session.annotations, session.id, switchPullRequestView])
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
     <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? group.key}>

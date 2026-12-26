@@ -7,7 +7,8 @@ import App from './App'
 import { AuthGate } from './AuthGate'
 import { configureHostConnection, type CredentialProvider } from './hostCredential'
 import { HostEnvironmentContext, type HostEnvironment } from './hostEnvironment'
-import { createRevealChannel, type RevealChannel } from './revealChannel'
+import type { ChatMessage } from '../shared/types'
+import { createRevealChannel, revealTargetFromPath, type RevealChannel } from './revealChannel'
 import { createMemoryRouter } from './router'
 import { ToastHost } from './Toasts'
 // Raw source: the scoping rewrite below matches the authored CSS, not a minified build.
@@ -28,8 +29,11 @@ export interface DiffReviewMountOptions {
   onPathChange?(path: string): void
   /** Lets the host route Find to this review only while its code viewer is available. */
   onSearchChange?(openSearch: (() => void) | null): void
-  /** Delivers a comment message to the host's chat; rejects when it was not accepted. Omit to hide Send. */
-  onSendToChat?(message: string): Promise<void>
+  /**
+   * Delivers comments to the host's chat; rejects when they were not accepted. After acceptance the
+   * host posts `sent` to `/api/sessions/<reviewSessionId>/sent-to-chat`. Omit to hide Send.
+   */
+  onSendToChat?(message: ChatMessage): Promise<void>
 }
 
 export interface DiffReviewHandle {
@@ -125,7 +129,8 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
   let root: Root | null = createRoot(container)
   let path = options.path
   let generation = 0
-  const reveal = createRevealChannel()
+  const initial = new URL(options.path, 'http://diff-review.invalid')
+  const reveal = createRevealChannel(revealTargetFromPath(initial.pathname, initial.search))
   const render = () => {
     root?.render(
       <StrictMode>

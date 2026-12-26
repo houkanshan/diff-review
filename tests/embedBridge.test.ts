@@ -93,7 +93,7 @@ describe('Diff Review embed bridge', () => {
     expect(getEmbedChat()).toBeNull()
     dispatch({ type: 'pi-monitor:diff-review-connect', nonce: 'n2', chat: true })
     const send = getEmbedChat()!
-    const results = [send('first'), send('second'), send('third')].map((sent) => sent.then(() => 'sent', (error: Error) => error.message))
+    const results = ['first', 'second', 'third'].map((message) => send({ message, reviewSessionId: 'drs_abc', sent: { annotations: [], globalComments: [] } })).map((sent) => sent.then(() => 'sent', (error: Error) => error.message))
     const requests = parent.postMessage.mock.calls.map(([data]) => data).filter((data) => data.type === 'diff-review:send-to-chat')
     expect(requests.map((data) => [data.nonce, data.message])).toEqual([['n2', 'first'], ['n2', 'second'], ['n2', 'third']])
     const result = (index: number, extra = {}) => ({ type: 'pi-monitor:diff-review-chat-result', nonce: 'n2', requestId: requests[index].requestId, ...extra })

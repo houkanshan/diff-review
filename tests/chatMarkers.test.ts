@@ -68,19 +68,21 @@ describe('annotation markers', () => {
   it('numbers reviews from before the column existed in creation order, then keeps counting', () => {
     const ids = [createReview().id, createReview().id, createReview().id]
     const raw = new DatabaseSync(databasePath)
-    raw.exec('DROP INDEX sessions_number; ALTER TABLE sessions DROP COLUMN number;')
+    raw.exec('DROP TRIGGER sessions_assign_number; DROP INDEX sessions_number; ALTER TABLE sessions DROP COLUMN number;')
     raw.exec('ALTER TABLE annotations DROP COLUMN sent_to_chat_at; ALTER TABLE global_comments DROP COLUMN sent_to_chat_at;')
     raw.close()
     store = new ReviewStore(databasePath)
     expect(ids.map((id) => store.getSession(id).number)).toEqual([1, 2, 3])
     expect(createReview().number).toBe(4)
 
-    // A review inserted by an older daemon has no number until the next start.
+    // An older daemon still running on the database inserts without the column.
     const older = new DatabaseSync(databasePath)
-    older.prepare('UPDATE sessions SET number = NULL WHERE id = ?').run(ids[0]!)
+    const columns = (older.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>)
+      .map(({ name }) => name).filter((name) => name !== 'number')
+    older.exec(`INSERT INTO sessions (${columns.join()}) SELECT ${columns.map((name) => name === 'id' ? "'drs_old'" : name).join()} FROM sessions LIMIT 1`)
     older.close()
-    store = new ReviewStore(databasePath)
-    expect(ids.map((id) => store.getSession(id).number)).toEqual([5, 2, 3])
+    expect(store.getSession('drs_old').number).toBe(5)
+    expect(createReview().number).toBe(6)
   })
 
   it('serves the thread and code for a marker and records what was sent', async () => {

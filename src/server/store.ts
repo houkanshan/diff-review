@@ -255,14 +255,11 @@ export class ReviewStore {
     this.database
       .prepare(`
         INSERT INTO sessions (
-          id, number, repository_root, repository_name, target_json, target_label,
+          id, repository_root, repository_name, target_json, target_label,
           git_command, patch, resolved_json, available_commits_json,
           selected_commit_start, selected_commit_end, ignore_whitespace, revision_base_oid,
           revision_head_oid, created_at, updated_at
-        ) VALUES (
-          ?, (SELECT COALESCE(MAX(number), 0) + 1 FROM sessions),
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-        )
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         id,
@@ -1049,7 +1046,8 @@ export class ReviewStore {
     if (!columns.some((column) => column.name === 'number')) {
       this.database.exec('ALTER TABLE sessions ADD COLUMN number INTEGER')
     }
-    // Also numbers sessions created by an older daemon that did not know this column.
+    // The trigger numbers every new session, including one inserted by an older daemon that is
+    // still running on this database and does not know the column.
     this.database.exec(`
       BEGIN IMMEDIATE;
       UPDATE sessions SET number = numbered.number FROM (
@@ -1058,6 +1056,10 @@ export class ReviewStore {
         FROM sessions WHERE number IS NULL
       ) AS numbered WHERE sessions.id = numbered.id;
       CREATE UNIQUE INDEX IF NOT EXISTS sessions_number ON sessions(number);
+      CREATE TRIGGER IF NOT EXISTS sessions_assign_number AFTER INSERT ON sessions WHEN NEW.number IS NULL
+      BEGIN
+        UPDATE sessions SET number = (SELECT COALESCE(MAX(number), 0) + 1 FROM sessions) WHERE id = NEW.id;
+      END;
       COMMIT;
     `)
     const rows = this.database

@@ -1,3 +1,4 @@
+import type { ChatMessage } from '../shared/types'
 import { pageReveal } from './revealChannel'
 
 const CONNECT_TYPE = 'pi-monitor:diff-review-connect'
@@ -67,17 +68,17 @@ function setPeer(next: EmbedPeer | null): void {
   for (const listener of chatListeners) listener()
 }
 
-function sendToChat(message: string): Promise<void> {
+function sendToChat(message: ChatMessage): Promise<void> {
   const target = peer
   if (!target?.chat) return Promise.reject(new Error('No chat is connected.'))
   const requestId = String(++sendSequence)
   return new Promise((resolve, reject) => {
     pendingSends.set(requestId, { resolve, reject })
-    target.source.postMessage({ type: 'diff-review:send-to-chat', nonce: target.nonce, requestId, message }, target.origin)
+    target.source.postMessage({ type: 'diff-review:send-to-chat', nonce: target.nonce, requestId, ...message }, target.origin)
   })
 }
 
-export function getEmbedChat(): ((message: string) => Promise<void>) | null {
+export function getEmbedChat(): ((message: ChatMessage) => Promise<void>) | null {
   return peer?.chat ? sendToChat : null
 }
 

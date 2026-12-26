@@ -28,7 +28,6 @@ import type {
   JevFileOrderResponse,
   RepositoryInfo,
   ReviewSession,
-  SentToChatInput,
   SessionFreshness,
   SessionAnnotation,
   SessionGlobalComment,
@@ -386,13 +385,6 @@ export function setGlobalCommentArchived(
   return request(`/api/sessions/${encodeURIComponent(id)}/global-comments/${commentId}/archive`, {
     method: 'POST',
     body: JSON.stringify({ archived }),
-  })
-}
-
-export function markSentToChat(id: string, input: SentToChatInput): Promise<ReviewSession> {
-  return request(`/api/sessions/${encodeURIComponent(id)}/sent-to-chat`, {
-    method: 'POST',
-    body: JSON.stringify(input),
   })
 }
 

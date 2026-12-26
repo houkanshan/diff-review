@@ -219,6 +219,13 @@ export interface MarkedAnnotation {
   replies: SessionAnnotation[]
 }
 
+/** A comment message for a host's chat, and what to record as sent once the chat accepts it. */
+export interface ChatMessage {
+  message: string
+  reviewSessionId: string
+  sent: SentToChatInput
+}
+
 /** Comments are matched by text, so an edit made while sending stays unsent. */
 export interface SentToChatInput {
   annotations: Array<{ id: string; comment: string }>
