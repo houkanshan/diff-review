@@ -59,7 +59,8 @@ diff-review setup-skill
 Open a review from any Git repository:
 
 ```bash
-# Unstaged changes, or origin/master...HEAD when the worktree is clean
+# A stacked branch's own changes; otherwise local changes (staged, unstaged, untracked),
+# or origin/<default>...HEAD when there are none
 diff-review
 
 diff-review --unstaged

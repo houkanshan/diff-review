@@ -167,3 +167,19 @@ describe('CLI narrative commands', () => {
       expect.objectContaining({ body: JSON.stringify({ filePath: 'a', side: 'new', startLine: 1, endLine: 1, comment: 'Legacy', source: 'agent' }) }))
   })
 })
+
+describe('CLI review target', () => {
+  for (const [args, target] of [
+    [[], { kind: 'auto' }],
+    [['--unstaged'], { kind: 'unstaged' }],
+    [['--staged'], { kind: 'staged' }],
+    [['--pr', '42'], { kind: 'pr', number: 42 }],
+    [['HEAD~1..HEAD'], { kind: 'range', expression: 'HEAD~1..HEAD' }],
+  ] as const) {
+    it(`${args.join(' ') || 'no arguments'} requests ${target.kind}`, async () => {
+      await run(['session', 'create', '--repo', '/repo', ...args])
+      expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toEqual({ repositoryPath: '/repo', target })
+      expect(errors).not.toHaveBeenCalled()
+    })
+  }
+})

@@ -128,7 +128,7 @@ async function createSession(args: string[]): Promise<{ session: ReviewSession; 
   await ensureDaemon()
   const parsed = parseArgs(args)
   const repositoryPath = stringFlag(parsed, 'repo') ?? process.cwd()
-  const target = await targetFromArguments(parsed, repositoryPath)
+  const target = targetFromArguments(parsed)
   const session = await requestJson<ReviewSession>('/api/sessions', {
     method: 'POST',
     body: JSON.stringify({ repositoryPath, target }),
@@ -265,7 +265,7 @@ async function runNarrativeCommand(kind: string, args: string[]): Promise<void> 
   else console.log(`Section ${result.prefix} (${result.order})`)
 }
 
-async function targetFromArguments(args: ParsedArgs, repositoryPath: string): Promise<ReviewTarget> {
+function targetFromArguments(args: ParsedArgs): ReviewTarget {
   if (booleanFlag(args, 'staged')) return { kind: 'staged' }
   if (booleanFlag(args, 'unstaged')) return { kind: 'unstaged' }
   const pullRequest = stringFlag(args, 'pr')
@@ -278,19 +278,8 @@ async function targetFromArguments(args: ParsedArgs, repositoryPath: string): Pr
   }
   const expression = args.positionals[0]
   if (expression != null) return { kind: 'range', expression }
-  return (await hasUnstagedChanges(repositoryPath))
-    ? { kind: 'unstaged' }
-    : { kind: 'range', expression: 'origin/master...HEAD' }
-}
-
-function hasUnstagedChanges(repositoryPath: string): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('git', ['-C', repositoryPath, 'diff', '--quiet'], {
-      stdio: 'ignore',
-    })
-    child.on('error', reject)
-    child.on('close', (status) => resolve(status === 1))
-  })
+  // The daemon chooses, so the CLI and embedding hosts open the same default review.
+  return { kind: 'auto' }
 }
 
 async function ensureDaemon(): Promise<void> {
