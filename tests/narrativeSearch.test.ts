@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hydratePartialDiff, parsePatchFiles } from '@pierre/diffs'
-import { searchNarrativeFile } from '../src/client/narrativeSearch'
+import { NarrativeSearch, searchNarrativeFile } from '../src/client/narrativeSearch'
 
 const params = { text: 'needle', replaceText: '', caseSensitive: false, wholeWord: false, regex: false }
 const parse = () => parsePatchFiles([
@@ -40,5 +40,46 @@ describe('narrative search', () => {
       found(searchNarrativeFile({ id: 'a.ts', fileDiff }, params, { diffStyle: 'unified', expandedHunks }))
     expect(search()).not.toContain('additions:8:7')
     expect(search(new Map([[0, { fromStart: 0, fromEnd: 3 }]]))).toContain('additions:8:7')
+  })
+})
+
+describe('narrative search across the virtualized render window', () => {
+  type Panel = { search(params: SearchParams): { matches: { itemId: string }[]; preferredMatch?: { itemId: string } } }
+  type SearchParams = typeof params
+  const FILE_HEIGHT = 1000
+  const names = Array.from({ length: 10 }, (_, index) => `file${index}.ts`)
+
+  /** Ten stacked files with the reader at `scrollTop`; only files near it are mounted. */
+  function searchAt(scrollTop: number, instances: Map<string, object> = new Map()) {
+    const box = (top: number) => ({ getBoundingClientRect: () => ({ top }) }) as unknown as HTMLElement
+    const near = (id: string) => Math.abs(names.indexOf(id) * FILE_HEIGHT - scrollTop) < 2 * FILE_HEIGHT
+    const search = new NarrativeSearch({
+      files: () => names.map((id) => ({ id, fileDiff: parse(), collapsed: false })),
+      options: () => ({ diffStyle: 'unified' }),
+      instance: (id) => instances.get(id) as never,
+      article: (id) => box(names.indexOf(id) * FILE_HEIGHT - scrollTop),
+      node: (id) => near(id) ? box(0) : undefined,
+      scroller: () => box(0),
+      panelAnchor: () => null,
+      scrollToLine: () => {},
+    })
+    return (search as unknown as Panel).search(params)
+  }
+
+  it('starts from the reader’s position when files above and below are not mounted', () => {
+    expect(searchAt(0).preferredMatch?.itemId).toBe('file1.ts')
+    expect(searchAt(8500).preferredMatch?.itemId).toBe('file9.ts')
+    expect(searchAt(99_999).preferredMatch?.itemId).toBe('file0.ts')
+  })
+
+  it('uses the expanded context of a file outside the render window', () => {
+    const asked: string[] = []
+    const instance = {
+      fileDiff: parse(),
+      getLinePosition: () => ({ top: 100, height: 16 }),
+      getExpandedHunksForSearch: () => { asked.push('file0.ts'); return new Map([[0, { fromStart: 0, fromEnd: 3 }]]) },
+    }
+    searchAt(8500, new Map([['file0.ts', instance]]))
+    expect(asked).not.toHaveLength(0)
   })
 })
