@@ -4463,6 +4463,47 @@ body.resizing-panels * {
   background: var(--accent);
 }
 
+.review-voice-positioner { z-index: 2000; }
+
+.review-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(320px, calc(100vw - 24px), var(--available-width));
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.review-voice span {
+  flex: 1;
+  max-height: min(140px, 25vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+button.review-dictate[type='button'], .review-voice button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+
+button.review-dictate:hover, .review-voice button:hover {
+  background: var(--border-soft);
+  color: var(--text);
+}
+
 .composer-actions small {
   color: var(--faint);
   font-size: 8px;

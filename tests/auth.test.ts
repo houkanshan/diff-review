@@ -35,6 +35,16 @@ describe('daemon authentication boundary', () => {
     expect(configuredToken({ DIFF_REVIEW_TOKEN: ' padded ' })).toBe(' padded ')
   })
 
+  it('requires authentication and a supported nonempty recording for dictation', async () => {
+    await withServer(config, async base => {
+      const url = base + '/api/dictation'
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'audio/webm' }
+      expect((await fetch(url, { method: 'POST' })).status).toBe(401)
+      expect((await fetch(url, { method: 'POST', headers })).status).toBe(400)
+      expect((await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'text/plain' }, body: 'not audio' })).status).toBe(415)
+    })
+  })
+
   it('protects reads, writes, images and SSE even on loopback; permits bearer and health', async () => {
     await withServer(config, async (base) => {
       for (const path of ['/api/sessions', '/api/events', '/api/avatar?url=x', '/api/github-attachment?url=x']) {

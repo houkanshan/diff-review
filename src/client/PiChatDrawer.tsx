@@ -1,4 +1,5 @@
 import { HostPortal } from './HostPortal'
+import { DictationButton } from './DictationButton'
 import { Drawer } from '@base-ui/react/drawer'
 import { Menu } from '@base-ui/react/menu'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -163,6 +164,7 @@ function PiChatConversation({ sessionId }: { sessionId: string }) {
   const [piInstalled, setPiInstalled] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const [model, setModel] = useState<PiChatModelChoice | null>(null)
   const [models, setModels] = useState<PiChatModelOption[]>([])
   const [modelSaving, setModelSaving] = useState(false)
@@ -356,6 +358,7 @@ function PiChatConversation({ sessionId }: { sessionId: string }) {
       >
         {error != null && <div className="menu-error">{error}</div>}
         <textarea
+          ref={inputRef}
           value={draft}
           disabled={sending || modelSaving || !piInstalled}
           placeholder={
@@ -397,6 +400,7 @@ function PiChatConversation({ sessionId }: { sessionId: string }) {
             }}
           />
           <div className="pi-chat-composer-actions-end">
+            <DictationButton input={inputRef} disabled={sending || modelSaving || !piInstalled} onChange={setDraft} />
             <button
               type="button"
               className="pi-chat-explain-toggle"

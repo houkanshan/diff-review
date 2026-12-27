@@ -223,6 +223,7 @@ import { publishEmbedLocation, setEmbedSearch } from './embedBridge'
 import { type AppRoute } from './router'
 import { useHostEnvironment } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
+import { DictationButton } from './DictationButton'
 import { canAutoRefreshReview } from './sessionRefresh'
 import { hasDocumentSelection } from './documentSelection'
 import { subscribeSessionEvents } from './sessionEvents'
@@ -3682,6 +3683,7 @@ function SubmitReviewPopover({
   onSubmit(event: PullRequestReviewEvent, body: string): Promise<void>
 }) {
   const [open, setOpen] = useState(false)
+  const summaryInput = useRef<HTMLTextAreaElement>(null)
   const [event, setEvent] = useState<PullRequestReviewEvent>('COMMENT')
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
@@ -3743,6 +3745,7 @@ function SubmitReviewPopover({
             <label className="review-summary-field">
               Review summary
               <textarea
+                ref={summaryInput}
                 rows={4}
                 value={body}
                 disabled={busy}
@@ -3777,6 +3780,7 @@ function SubmitReviewPopover({
             {error != null && <p className="submit-review-error" role="alert">{error}</p>}
             <footer>
               <button type="button" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+              <DictationButton input={summaryInput} onChange={setBody} disabled={busy} />
               <button
                 type="button"
                 disabled={busy || !canSubmit}
@@ -3976,6 +3980,7 @@ function PullRequestCommentComposer({
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
   const submit = async () => {
     const comment = body.trim()
     if (busy || !comment) return
@@ -3997,6 +4002,7 @@ function PullRequestCommentComposer({
     >
       <header className="pr-comment-heading">{heading}</header>
       <textarea
+        ref={commentInput}
         value={body}
         onChange={(input) => setBody(input.target.value)}
         placeholder={placeholder}
@@ -4012,6 +4018,7 @@ function PullRequestCommentComposer({
       {error != null && <p className="pr-action-error" role="alert">{error}</p>}
       <footer>
         <small>⌘/Ctrl+Enter to submit</small>
+        <DictationButton input={commentInput} onChange={setBody} disabled={busy} />
         <button
           type="button"
           disabled={busy || !body.trim()}
@@ -6644,6 +6651,7 @@ function CommentEditor({
         <button disabled={busy} onClick={onCancel}>
           Cancel
         </button>
+        <DictationButton input={textareaRef} onChange={setValue} disabled={busy} />
         <button
           disabled={busy || !value.trim()}
           onClick={() => void save()}
@@ -6792,6 +6800,7 @@ function InlineComposer({
   onSubmitted(): Promise<void>
 }) {
   const [draft, setDraft] = useAtom(composerDraftAtom)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
   const sessionId = useAtomValue(composerSessionIdAtom)
   const reviewCommentAvailable = useAtomValue(reviewCommentAvailableAtom) &&
     annotationRangeFromSelection(selection).endSide == null
@@ -6834,6 +6843,7 @@ function InlineComposer({
         </button>
       </div>
       <textarea
+        ref={commentInput}
         autoFocus
         value={draft.comment}
         onChange={(event) => setDraft((current) => ({ ...current, comment: event.target.value }))}
@@ -6858,6 +6868,8 @@ function InlineComposer({
         ) : <span />}
         <div>
           <small>Enter · Shift Enter</small>
+          <DictationButton input={commentInput} disabled={draft.busy}
+            onChange={comment => setDraft(current => ({ ...current, comment }))} />
           <button disabled={!draft.comment.trim() || draft.busy} onClick={() => void submit()}>
             {draft.intent === 'review-comment' && reviewCommentAvailable ? 'Add review comment' : 'Add annotation'}
           </button>

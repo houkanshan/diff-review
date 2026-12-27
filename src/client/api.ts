@@ -463,6 +463,12 @@ export function getDifftasticFile(
   ))
 }
 
+export function transcribeRecording(audio: Blob, signal: AbortSignal): Promise<{ text: string }> {
+  return request('/api/dictation', {
+    method: 'POST', headers: { 'Content-Type': audio.type }, body: audio, signal,
+  })
+}
+
 type RequestOptions = RequestInit & { timeoutMs?: number }
 
 async function request<T>(pathname: string, init?: RequestOptions): Promise<T> {

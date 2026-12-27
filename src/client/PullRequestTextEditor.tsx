@@ -1,3 +1,4 @@
+import { DictationButton } from './DictationButton'
 import {
   createContext, useContext, useRef, useState,
   type Dispatch, type SetStateAction, type KeyboardEvent, type ReactNode,
@@ -57,6 +58,7 @@ export function PullRequestTextEditor({
       setEdit((current) => ({ ...current, busy: false }))
     }
   }
+  const bodyInput = useRef<HTMLTextAreaElement>(null)
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (!isModifiedSubmitEnter(event.nativeEvent)) return
     event.preventDefault()
@@ -103,6 +105,7 @@ export function PullRequestTextEditor({
         />
       ) : (
         <textarea
+          ref={bodyInput}
           autoFocus
           aria-label="Pull request description"
           value={draft}
@@ -118,6 +121,7 @@ export function PullRequestTextEditor({
         <small>⌘/Ctrl+Enter to save</small>
         <div className="pr-text-editor-actions">
           <button type="button" disabled={busy} onClick={() => setEdit((current) => ({ ...current, editing: false }))}>Cancel</button>
+          {field === 'body' && <DictationButton input={bodyInput} onChange={setDraft} disabled={busy} />}
           <button type="submit" disabled={busy || !canSave}>
             {busy ? 'Saving…' : `Save ${label}`}
           </button>
