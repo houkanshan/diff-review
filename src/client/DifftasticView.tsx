@@ -134,6 +134,8 @@ type DifftasticViewProps = {
   narrativeGroups: NarrativeGroup<FileDiffMetadata>[]
   renderOverview?(group: NarrativeGroup<FileDiffMetadata>): ReactNode
   renderSectionBar(group: NarrativeGroup<FileDiffMetadata>): ReactNode
+  /** Pins the section bar and file headers while scrolling. */
+  sticky: boolean
   layout: 'unified' | 'split'
   resolvedTheme: 'light' | 'dark'
   hoveredAnnotationId: string | null
@@ -197,6 +199,7 @@ function DifftasticFiles({
   narrativeGroups,
   renderOverview,
   renderSectionBar,
+  sticky,
   layout,
   resolvedTheme,
   hoveredAnnotationId,
@@ -225,7 +228,7 @@ function DifftasticFiles({
     >
     <div
       ref={onScrollerChange}
-      className={`diff-view difftastic-view${renderOverview == null ? '' : ' has-section-bar'}`}
+      className={`diff-view difftastic-view${sticky ? ' has-sticky-headers' : ''}${sticky && renderOverview != null ? ' has-section-bar' : ''}`}
       onPointerOver={(event) => {
         const gutter = gutterFromTarget(event.target, event.currentTarget)
         if (gutter != null) setGutterHint(gutter)
@@ -247,7 +250,7 @@ function DifftasticFiles({
         if (next != null) onVisibleFileChange?.(next)
       }}
     >
-      {renderOverview != null && <SectionStickyBar groups={narrativeGroups}>{renderSectionBar}</SectionStickyBar>}
+      {sticky && renderOverview != null && <SectionStickyBar groups={narrativeGroups}>{renderSectionBar}</SectionStickyBar>}
       {narrativeGroups.flatMap((group) => [
         <Fragment key={`section:${group.key}`}>
           {renderOverview?.(group)}

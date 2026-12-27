@@ -60,6 +60,7 @@ describe('narrative navigation during in-place hydration', () => {
     renderToStaticMarkup(<NarrativeDiffView {...input} />)
     const scroller = {
       scrollTop: 0, clientHeight: 400,
+      classList: { contains: (name: string) => name === 'has-section-bar' },
       getBoundingClientRect: () => ({ top: 0 }),
       querySelectorAll: () => [node],
     }

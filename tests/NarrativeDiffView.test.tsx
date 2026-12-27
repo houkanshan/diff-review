@@ -38,7 +38,7 @@ describe('narrative Pierre rendering', () => {
   it('interleaves real files and empty overviews in one continuous scroll root', () => {
     const input = props()
     const html = renderToStaticMarkup(<NarrativeDiffView {...input} />)
-    expect(html.match(/class="diff-view has-section-bar"/g)).toHaveLength(1)
+    expect(html.match(/class="diff-view has-sticky-headers has-section-bar"/g)).toHaveLength(1)
     expect(html.indexOf('FIRST')).toBeLessThan(html.indexOf('data-narrative-file="a.ts"'))
     expect(html.indexOf('data-narrative-file="a.ts"')).toBeLessThan(html.indexOf('EMPTY'))
     expect(captured).toHaveLength(1)
@@ -49,6 +49,15 @@ describe('narrative Pierre rendering', () => {
     expect(input.renderHeaderPrefix).toHaveBeenCalledWith(input.items[0])
     captured[0].renderHeaderMetadata?.(file)
     expect(input.renderHeaderMetadata).toHaveBeenCalledWith(input.items[0])
+  })
+
+  it('reserves no section bar space when headers do not stick', () => {
+    const input = props()
+    input.options = { ...input.options, stickyHeader: false }
+    const html = renderToStaticMarkup(<NarrativeDiffView {...input} />)
+    expect(html).toContain('class="diff-view"')
+    expect(html).not.toMatch(/has-section-bar|section-sticky/)
+    expect(captured[0].options).toMatchObject({ stickyHeader: false })
   })
 
   it('routes change and end selections by file and ignores a nonowner clearing selection', () => {

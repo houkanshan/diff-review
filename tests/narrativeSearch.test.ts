@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hydratePartialDiff, parsePatchFiles } from '@pierre/diffs'
 import { NarrativeSearch, searchNarrativeFile } from '../src/client/narrativeSearch'
 
@@ -44,18 +44,20 @@ describe('narrative search', () => {
 })
 
 describe('narrative search across the virtualized render window', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   type Panel = { search(params: SearchParams): { matches: { itemId: string }[]; preferredMatch?: { itemId: string } } }
   type SearchParams = typeof params
   const FILE_HEIGHT = 1000
   const names = Array.from({ length: 10 }, (_, index) => `file${index}.ts`)
 
   /** Ten stacked files with the reader at `scrollTop`; only files near it are mounted. */
-  function searchAt(scrollTop: number, instances: Map<string, object> = new Map()) {
+  function searchAt(scrollTop: number, instances: Map<string, object> = new Map(), stickyHeader = true) {
     const box = (top: number) => ({ getBoundingClientRect: () => ({ top }) }) as unknown as HTMLElement
     const near = (id: string) => Math.abs(names.indexOf(id) * FILE_HEIGHT - scrollTop) < 2 * FILE_HEIGHT
     const search = new NarrativeSearch({
       files: () => names.map((id) => ({ id, fileDiff: parse(), collapsed: false })),
-      options: () => ({ diffStyle: 'unified' }),
+      options: () => ({ diffStyle: 'unified', stickyHeader }),
       instance: (id) => instances.get(id) as never,
       article: (id) => box(names.indexOf(id) * FILE_HEIGHT - scrollTop),
       node: (id) => near(id) ? box(0) : undefined,
@@ -70,6 +72,24 @@ describe('narrative search across the virtualized render window', () => {
     expect(searchAt(0).preferredMatch?.itemId).toBe('file1.ts')
     expect(searchAt(8500).preferredMatch?.itemId).toBe('file9.ts')
     expect(searchAt(99_999).preferredMatch?.itemId).toBe('file0.ts')
+  })
+
+  it('treats lines at the top as visible when headers do not stick', () => {
+    expect(searchAt(0, new Map(), false).preferredMatch?.itemId).toBe('file0.ts')
+  })
+
+  it.each([[true, 1], [false, 0]])('going to a match near the top with sticky headers %s scrolls %i times', (stickyHeader, scrolls) => {
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    const scrollToLine = vi.fn()
+    const box = { clientHeight: 400, getBoundingClientRect: () => ({ top: 0 }) } as unknown as HTMLElement
+    const search = new NarrativeSearch({
+      files: () => [], options: () => ({ stickyHeader }),
+      instance: () => ({ getLinePosition: () => ({ top: 40, height: 16 }) }) as never,
+      article: () => box, node: () => box, scroller: () => box, panelAnchor: () => null, scrollToLine,
+    })
+    const [match] = searchNarrativeFile({ id: 'a.ts', fileDiff: parse() }, params, { diffStyle: 'unified' })
+    ;(search as unknown as { goTo(target: typeof match): void }).goTo(match)
+    expect(scrollToLine).toHaveBeenCalledTimes(scrolls)
   })
 
   it('uses the expanded context of a file outside the render window', () => {
