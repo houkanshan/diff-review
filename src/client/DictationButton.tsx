@@ -79,7 +79,7 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
       }
       if (event.repeat) return
       if (active) finish(true)
-      else press()
+      else press(event.timeStamp)
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
@@ -118,25 +118,24 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
     sendFrom.current = send && actions.current.onSend ? input.current?.value : undefined
     session.current?.finish()
   }
-  const press = (pointer?: number) => {
+  const press = (started: number, pointer?: number) => {
     if (!ready || held.current || session.current) return
     const controller = new AbortController()
     held.current = controller
-    const started = performance.now()
     const options = { signal: controller.signal, capture: true }
-    const release = () => {
+    const release = (event: Event) => {
       controller.abort()
       held.current = null
-      if (performance.now() - started < 350) return
+      if (event.timeStamp - started < 350) return
       if (phase.current === 'starting') discard()
       else finish(true)
     }
     if (pointer == null) {
       window.addEventListener('keyup', e => {
-        if (e.key === 'Meta' || e.key.toLowerCase() === 'd' || e.code === 'KeyD') release()
+        if (e.key === 'Meta' || e.key.toLowerCase() === 'd' || e.code === 'KeyD') release(e)
       }, options)
     } else {
-      window.addEventListener('pointerup', e => { if (e.pointerId === pointer) release() }, options)
+      window.addEventListener('pointerup', e => { if (e.pointerId === pointer) release(e) }, options)
       window.addEventListener('pointercancel', e => { if (e.pointerId === pointer) discard() }, options)
     }
     window.addEventListener('blur', discard, { signal: controller.signal })
@@ -188,7 +187,7 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
           if (event.button !== 0 || !event.isPrimary || state) return
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
-          press(event.pointerId)
+          press(event.timeStamp, event.pointerId)
         }}
         disabled={disabled || !!state} onClick={event => { event.preventBaseUIHandler(); begin() }}>
         <Mic size={15} />
