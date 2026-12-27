@@ -145,6 +145,10 @@ describe('reveal requests', () => {
     expect(revealTargetFromPath('/s/drs_1', '?annotation=DRAFT-4')).toEqual({ sessionId: 'drs_1', shortId: 'DRAFT-4' })
     expect(revealTargetFromPath('/s/drs_1', '')).toBeNull()
     expect(revealTargetFromPath('/pull-requests', '?annotation=DRAFT-4')).toBeNull()
+    const file = (search: string) => revealTargetFromPath('/s/drs_1', search)
+    expect(file('?file=src%2Fa%20b.ts&lines=20-1')).toEqual({ sessionId: 'drs_1', file: { path: 'src/a b.ts', lines: { start: 1, end: 20 } } })
+    expect(file('?file=a.ts&lines=7')).toEqual({ sessionId: 'drs_1', file: { path: 'a.ts', lines: { start: 7, end: 7 } } })
+    expect(file('?file=a.ts&lines=x')).toEqual({ sessionId: 'drs_1', file: { path: 'a.ts', lines: null } })
     const channel = createRevealChannel()
     channel.request({ sessionId: 'a', shortId: 'X-1' })
     const older = channel.get()!

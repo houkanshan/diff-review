@@ -118,6 +118,7 @@ import {
 import { annotationPosition } from '../shared/annotationPosition'
 import { formatCommentsForAgent } from './annotationMessage'
 import type { RevealTarget } from './revealChannel'
+import { isLineInHunks, lineTargetInFile, type DiffLineTarget } from './diffLineTarget'
 import { ChatSendContext, useChatSend, useChatSendContext, type ChatSend } from './ChatSend'
 import { AuthenticatedImage, AuthenticatedVideo } from './AuthenticatedMedia'
 import { readStoredValue, writeStoredValue } from './browserStorage'
@@ -2153,39 +2154,57 @@ function ReviewWorkspace({
     tick()
   }, [diffNavigated, narrativeMode])
 
-  const navigateToAnnotation = useCallback((annotation: SessionAnnotation) => {
+  const navigateToLine = useCallback(({ fileId, side: diffSide, line, annotationId }: DiffLineTarget) => {
     diffNavigated()
-    const fileId = fileIdForAnnotation(annotation, parsedFiles)
     setActiveFilePath(fileId)
     setFileCollapsed(fileId, false)
     setPanelsOpen(false)
     if (pullRequest != null) switchPullRequestView('diff')
     if (renderer === 'difftastic') {
       scheduleDifftasticScroll(diffWorkspaceRef.current, fileId, {
-        line: annotation.endLine,
-        side: annotation.endSide ?? annotation.side,
-        annotationId: annotation.id,
+        line,
+        side: diffSide,
+        annotationId,
       })
       return
     }
-    const side = (annotation.endSide ?? annotation.side) === 'new' ? 'additions' : 'deletions'
+    const side = diffSide === 'new' ? 'additions' : 'deletions'
     if (narrativeMode) {
       window.requestAnimationFrame(() => {
-        narrativeViewerRef.current?.scrollToAnnotation(fileId, annotation.endLine, side)
+        narrativeViewerRef.current?.scrollToAnnotation(fileId, line, side)
       })
+      return
+    }
+    const file = parsedFiles.find((candidate) => candidate.name === fileId)
+    if (file != null && !isLineInHunks(file, line, side)) {
+      // A folded line has no position to scroll to: render its file first, then unfold it.
+      viewerRef.current?.scrollTo({ type: 'item', id: fileId, align: 'start', offset: 8 })
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        navigateToScopeLine(fileId, diffSide, line, 2)
+      }))
       return
     }
     viewerRef.current?.scrollTo({
       type: 'line',
       id: fileId,
-      lineNumber: annotation.endLine,
+      lineNumber: line,
       side,
       align: 'center',
       behavior: 'smooth-auto',
     })
-  }, [diffNavigated, narrativeMode, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
+  }, [diffNavigated, narrativeMode, navigateToScopeLine, parsedFiles, pullRequest, renderer, setFileCollapsed, switchPullRequestView])
 
-  // Show an annotation requested by a host or a link, once this workspace can scroll to it.
+  const annotationLine = useCallback((annotation: SessionAnnotation): DiffLineTarget => ({
+    fileId: fileIdForAnnotation(annotation, parsedFiles),
+    side: annotation.endSide ?? annotation.side,
+    line: annotation.endLine,
+    annotationId: annotation.id,
+  }), [parsedFiles])
+  const navigateToAnnotation = useCallback((annotation: SessionAnnotation) => {
+    navigateToLine(annotationLine(annotation))
+  }, [annotationLine, navigateToLine])
+
+  // Show an annotation or lines requested by a host or a link, once this workspace can scroll to it.
   const revealTarget = useSyncExternalStore(host.reveal.subscribe, host.reveal.get)
   const [pendingReveal, setPendingReveal] = useState<RevealTarget & { reloaded?: boolean } | null>(null)
   const reloadingReveal = useRef<object | null>(null)
@@ -2195,17 +2214,17 @@ function ReviewWorkspace({
     host.reveal.done(revealTarget)
     setPendingReveal(revealTarget)
   }, [host.reveal, revealTarget, session.id])
-  const revealLatest = useRef({ navigateToAnnotation, diffLocator })
-  revealLatest.current = { navigateToAnnotation, diffLocator }
+  const revealLatest = useRef({ navigateToLine, diffLocator })
+  revealLatest.current = { navigateToLine, diffLocator }
   const stopSettling = useRef<() => void>(() => {})
   useEffect(() => () => stopSettling.current(), [session.id])
   // A freshly opened review keeps changing height, which can clamp or displace a single scroll:
   // repeat the navigation until the line stays in view, unless the reader takes over.
-  const navigateUntilSettled = useCallback((annotation: SessionAnnotation) => {
+  const navigateUntilSettled = useCallback((target: DiffLineTarget) => {
     stopSettling.current()
     const workspace = diffWorkspaceRef.current
-    const fileId = fileIdForAnnotation(annotation, parsedFiles)
-    const line = { side: annotation.endSide ?? annotation.side, number: annotation.endLine }
+    const { fileId } = target
+    const line = { side: target.side, number: target.line }
     const started = performance.now()
     let navigated = started
     let visibleSince: number | null = null
@@ -2216,7 +2235,7 @@ function ReviewWorkspace({
     }
     stopSettling.current = stop
     for (const event of ['wheel', 'pointerdown', 'keydown']) workspace?.addEventListener(event, stop, true)
-    revealLatest.current.navigateToAnnotation(annotation)
+    revealLatest.current.navigateToLine(target)
     const check = () => {
       const now = performance.now()
       const scroller = workspace?.querySelector<HTMLElement>('.diff-view')
@@ -2234,17 +2253,48 @@ function ReviewWorkspace({
       }
       if (!visible && now - navigated >= REVEAL_RETRY_MS) {
         navigated = now
-        revealLatest.current.navigateToAnnotation(annotation)
+        revealLatest.current.navigateToLine(target)
       }
       frame = window.requestAnimationFrame(check)
     }
     frame = window.requestAnimationFrame(check)
-  }, [parsedFiles])
+  }, [])
   useEffect(() => {
     if (pendingReveal == null) return
     if (pendingReveal.sessionId !== session.id) {
       setPendingReveal(null)
       return
+    }
+    let frame = 0
+    let attempts = 0
+    const whenReady = (show: () => void) => {
+      const tick = () => {
+        const ready = renderer === 'difftastic' || (narrativeMode ? narrativeViewerRef.current : viewerRef.current) != null
+        if (!ready && ++attempts < 300) {
+          frame = window.requestAnimationFrame(tick)
+          return
+        }
+        setPendingReveal(null)
+        show()
+      }
+      frame = window.requestAnimationFrame(tick)
+      return () => window.cancelAnimationFrame(frame)
+    }
+    if ('file' in pendingReveal) {
+      const { path: filePath, lines } = pendingReveal.file
+      const file = parsedFiles.find((candidate) => candidate.name === filePath)
+      if (pullRequest != null) switchPullRequestView('diff')
+      if (file == null) {
+        setPendingReveal(null)
+        showCopiedToast(`${filePath} is not in this diff`, 6000)
+        return
+      }
+      const target = lineTargetInFile(file, lines)
+      return whenReady(() => {
+        navigateUntilSettled({ fileId: file.name, side: target.side, line: target.start })
+        const side = target.side === 'new' ? 'additions' : 'deletions'
+        if (lines != null) setSelection({ id: file.name, range: { start: target.start, end: target.end, side, endSide: side } })
+      })
     }
     const named = session.annotations.find((annotation) => annotation.shortId === pendingReveal.shortId)
     const annotation = session.annotations.find((candidate) => candidate.id === named?.replyToId) ?? named
@@ -2268,16 +2318,8 @@ function ReviewWorkspace({
       showCopiedToast(`${annotation.shortId} is outside the selected commits`, 6000)
       return
     }
-    let frame = 0
-    let attempts = 0
-    const tick = () => {
-      const ready = renderer === 'difftastic' || (narrativeMode ? narrativeViewerRef.current : viewerRef.current) != null
-      if (!ready && ++attempts < 300) {
-        frame = window.requestAnimationFrame(tick)
-        return
-      }
-      setPendingReveal(null)
-      navigateUntilSettled(annotation)
+    return whenReady(() => {
+      navigateUntilSettled(annotationLine(annotation))
       if (annotation.archivedAt != null) showCopiedToast(`${annotation.shortId} is archived`, 4000)
       else {
         setHoveredAnnotationId(annotation.id)
@@ -2285,10 +2327,8 @@ function ReviewWorkspace({
           setHoveredAnnotationId((current) => current === annotation.id ? null : current)
         }, REVEAL_HIGHLIGHT_MS)
       }
-    }
-    frame = window.requestAnimationFrame(tick)
-    return () => window.cancelAnimationFrame(frame)
-  }, [narrativeMode, navigateUntilSettled, parsedFiles, pendingReveal, pullRequest != null, renderer, session.annotations, session.id, switchPullRequestView])
+    })
+  }, [annotationLine, narrativeMode, navigateUntilSettled, parsedFiles, pendingReveal, pullRequest != null, renderer, session.annotations, session.id, switchPullRequestView])
 
   const renderNarrativeOverview = (group: NarrativeGroup<FileDiffMetadata>) => (
     <section className="narrative-overview" data-section-prefix={group.section?.prefix ?? group.key}>

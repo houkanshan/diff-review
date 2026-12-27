@@ -81,7 +81,7 @@ Narrative sections belong to a review session and are addressed by a stable pref
 
 **Send to chat.** A host with a chat supplies `onSendToChat` (component) or connects with `chat: true` (iframe bridge); otherwise only Copy is offered. Both use `formatCommentsForAgent`, which names the thread root's marker. After its chat accepts the message, the host posts the comments to `/api/sessions/:id/sent-to-chat`; the review may be closed by then. That sets `sentToChatAt` only where the text is unchanged; editing a comment clears it. The toolbar sends every active unsent reviewer comment as one message.
 
-**Reveal an annotation.** `RevealChannel` holds the latest request from the component handle, the iframe bridge, or a `/s/<id>?annotation=RETRY-1` link. The app opens that review if needed, and its workspace navigates until the line stays in view, since a freshly mounted diff can clamp a single scroll. Reader input stops it.
+**Reveal an annotation or lines.** `RevealChannel` holds the latest request: an annotation from the component handle, the iframe bridge, or a `/s/<id>?annotation=RETRY-1` link, or lines of a file's new version from the handle's `revealFile` or a `/s/<id>?file=src/a.ts&lines=1-20` link. Requested lines are selected, and unfolded when they are outside the hunks; a file outside the diff only shows a notice. The app opens that review if needed, and its workspace navigates until the line stays in view, since a freshly mounted diff can clamp a single scroll. Reader input stops it.
 
 **Annotate.** Browser composer or `diff-review annotate` → `POST /api/sessions/:id/annotations` → `validateAnnotationTarget` → SQLite → SSE `session-updated`. Client SSE uses a Web Lock leader plus BroadcastChannel so one tab holds the stream.
 

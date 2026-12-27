@@ -8,7 +8,7 @@ import { AuthGate } from './AuthGate'
 import { configureHostConnection, type CredentialProvider } from './hostCredential'
 import { HostEnvironmentContext, type HostEnvironment } from './hostEnvironment'
 import type { ChatMessage } from '../shared/types'
-import { createRevealChannel, revealTargetFromPath, type RevealChannel } from './revealChannel'
+import { createRevealChannel, revealTargetFromPath, type RevealChannel, type RevealFile } from './revealChannel'
 import { createMemoryRouter } from './router'
 import { ToastHost } from './Toasts'
 // Raw source: the scoping rewrite below matches the authored CSS, not a minified build.
@@ -43,6 +43,8 @@ export interface DiffReviewHandle {
   navigate(path: string): void
   /** Shows an annotation in place, opening its review first when another one is showing. */
   reveal(reviewSessionId: string, shortId: string): void
+  /** Shows and highlights lines of a changed file the same way. */
+  revealFile(reviewSessionId: string, file: RevealFile): void
   unmount(): void
 }
 
@@ -153,6 +155,9 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
     },
     reveal(sessionId, shortId) {
       reveal.request({ sessionId, shortId })
+    },
+    revealFile(sessionId, file) {
+      reveal.request({ sessionId, file })
     },
     unmount() {
       if (root === null) return
