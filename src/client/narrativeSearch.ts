@@ -27,7 +27,7 @@ export interface NarrativeSearchFile {
 export interface NarrativeSearchHost {
   /** Files in display order. */
   files(): NarrativeSearchFile[]
-  options(): { diffStyle?: DiffStyle; collapsedContextThreshold?: number; unsafeCSS?: string }
+  options(): { diffStyle?: DiffStyle; collapsedContextThreshold?: number; unsafeCSS?: string; stickyHeader?: boolean }
   /** The file's diff instance, kept while the file is outside the render window so its expanded context is known. */
   instance(id: string): VirtualizedFileDiff<ReviewLineAnnotation> | undefined
   /** The file's wrapper, which stays in the document and keeps its height outside the render window. */
@@ -209,15 +209,21 @@ export class NarrativeSearch {
     return { top, bottom: top + (position?.height ?? 0) }
   }
 
+  /** Height covered at the top of the scroller; nothing is pinned there when headers do not stick. */
+  private coveredHeight(): number {
+    return this.host.options().stickyHeader ? STICKY_HEADER_HEIGHT : 0
+  }
+
   /** The first match at or below the top of the visible area, or the first of all when there is none. */
   private firstMatchFromViewport(matches: CodeViewSearchMatch[]): CodeViewSearchMatch | undefined {
     // Matches are in display order, so their positions never decrease.
+    const covered = this.coveredHeight()
     let low = 0
     let high = matches.length
     while (low < high) {
       const middle = (low + high) >> 1
       const rect = this.matchRect(matches[middle])
-      if (rect != null && rect.top < STICKY_HEADER_HEIGHT) low = middle + 1
+      if (rect != null && rect.top < covered) low = middle + 1
       else high = middle
     }
     return matches[low] ?? matches[0]
@@ -229,7 +235,7 @@ export class NarrativeSearch {
     this.queuePaint()
     const rect = this.matchRect(match)
     const height = this.host.scroller()?.clientHeight ?? 0
-    if (rect != null && this.host.node(match.itemId) != null && rect.top >= STICKY_HEADER_HEIGHT && rect.bottom <= height) return
+    if (rect != null && this.host.node(match.itemId) != null && rect.top >= this.coveredHeight() && rect.bottom <= height) return
     this.host.scrollToLine(match.itemId, match.lineNumber, match.side ?? 'additions')
   }
 

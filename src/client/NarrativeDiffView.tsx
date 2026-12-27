@@ -4,7 +4,7 @@ import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFileDiff, type CodeViewLineSel
 import type { NarrativeGroup } from './reviewFileGroups'
 import type { ReviewLineAnnotation } from './annotationComposer'
 import { NarrativeSearch } from './narrativeSearch'
-import { SECTION_BAR_HEIGHT, SectionStickyBar } from './SectionStickyBar'
+import { SectionStickyBar, sectionBarHeight } from './SectionStickyBar'
 
 export interface NarrativeDiffViewHandle {
   scrollToFile(id: string): void
@@ -89,7 +89,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
         if (scroller != null && node != null) {
           const top = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop
           if (target == null) {
-            scroller.scrollTop = Math.max(0, top - SECTION_BAR_HEIGHT)
+            scroller.scrollTop = Math.max(0, top - sectionBarHeight(scroller))
             return
           }
           if (instance != null && !instance.options.collapsed) {
@@ -101,13 +101,13 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
               const position = instance.getLinePosition(target.line, target.side)
               if (position != null) {
                 scroller.scrollTop = Math.max(0, top + position.top - (target.align === 'center'
-                  ? (scroller.clientHeight - position.height) / 2 : SECTION_BAR_HEIGHT + 48))
+                  ? (scroller.clientHeight - position.height) / 2 : sectionBarHeight(scroller) + 48))
                 return
               }
             }
           }
           // Bring an offscreen file into the virtualizer's render window first.
-          scroller.scrollTop = Math.max(0, top - SECTION_BAR_HEIGHT)
+          scroller.scrollTop = Math.max(0, top - sectionBarHeight(scroller))
         }
         if (++attempts < 90) navigationFrame.current = requestAnimationFrame(tick)
       }
@@ -158,7 +158,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
     const scroller = event.target
     const files = [...scroller.querySelectorAll<HTMLElement>('[data-narrative-file]')]
       .filter((node) => !latest.current.items.find((item) => item.id === node.dataset.narrativeFile)?.collapsed)
-    const top = scroller.getBoundingClientRect().top + SECTION_BAR_HEIGHT + 48
+    const top = scroller.getBoundingClientRect().top + sectionBarHeight(scroller) + 48
     let visible = files[0]
     for (const file of files) {
       if (file.getBoundingClientRect().top > top) break
@@ -167,8 +167,8 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
     if (visible?.dataset.narrativeFile != null) latest.current.onVisibleFileChange(visible.dataset.narrativeFile)
   }}>
     <div className="narrative-search"><div className="narrative-search-anchor" /></div>
-    <Virtualizer className="diff-view has-section-bar">
-      <SectionStickyBar groups={props.groups}>{props.renderSectionBar}</SectionStickyBar>
+    <Virtualizer className={`diff-view${props.options.stickyHeader ? ' has-sticky-headers has-section-bar' : ''}`}>
+      {props.options.stickyHeader && <SectionStickyBar groups={props.groups}>{props.renderSectionBar}</SectionStickyBar>}
       <VirtualizerLayout groups={props.groups} options={props.options} />
       {props.groups.flatMap((group) => [
         <div key={`overview:${group.key}`}>{props.renderOverview(group)}</div>,

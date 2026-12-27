@@ -221,7 +221,7 @@ import { writeClipboardText } from './clipboard'
 import { showCopiedToast } from './Toasts'
 import { publishEmbedLocation, setEmbedSearch } from './embedBridge'
 import { type AppRoute } from './router'
-import { useHostEnvironment } from './hostEnvironment'
+import { useHostEnvironment, usePhonePage } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
 import { DictationButton } from './DictationButton'
 import { canAutoRefreshReview } from './sessionRefresh'
@@ -1492,6 +1492,8 @@ function ReviewWorkspace({
     setComposerDraft(EMPTY_COMPOSER_DRAFT)
   }, [setComposerDraft, setComposerSelection])
 
+  // Pinned bars cover too much of a phone screen, so nothing sticks over the diff there.
+  const stickyDiff = !usePhonePage()
   const diffOptions = useMemo<CodeViewReactOptions<ReviewLineAnnotation, undefined>>(
     () => ({
       theme: { dark: 'pierre-dark', light: 'pierre-light' },
@@ -1502,7 +1504,7 @@ function ReviewWorkspace({
       enableLineSelection: true,
       lineHoverHighlight: 'both',
       hunkSeparators: 'line-info-basic',
-      stickyHeaders: true,
+      stickyHeaders: stickyDiff,
       layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },
       collapsedContextThreshold: PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
       expansionLineCount: 20,
@@ -1553,11 +1555,12 @@ function ReviewWorkspace({
       unsafeCSS: [
         '[data-diffs-header="default"] { cursor: pointer; }',
         '[data-code] { scrollbar-gutter: auto; }',
-        '[data-diffs-header][data-sticky] { top: var(--section-bar-height, 0px); }',
+        // Not keyed on data-sticky: Pierre caches header HTML, so the attribute goes stale when stickyHeaders changes.
+        '[data-diffs-header] { position: var(--diff-header-position); top: var(--section-bar-height, 0px); z-index: 1; background-color: var(--diffs-bg); }',
         '[data-review-hover] { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--blue) 50%, transparent); background-image: linear-gradient(color-mix(in srgb, var(--blue) 8%, transparent), color-mix(in srgb, var(--blue) 8%, transparent)); }',
       ].join(' '),
     }),
-    [layout, openComposer, overflow, resolvedTheme],
+    [layout, openComposer, overflow, resolvedTheme, stickyDiff],
   )
 
   // FileDiff has its own supported option surface, without CodeView-only layout or callbacks.
@@ -1604,10 +1607,16 @@ function ReviewWorkspace({
   const setArchived = useCallback(async (annotationId: string, archived: boolean) => {
     if (archived) {
       setHoveredAnnotationId((current) => current === annotationId ? null : current)
+      const annotation = session.annotations.find((candidate) => candidate.id === annotationId)
+      if (annotation?.comment?.trim()) {
+        // Copying is a convenience: it must neither delay nor block archiving.
+        void copyAnnotationForAgent(session.id, annotation, session.annotations, parsedFiles)
+          .catch(() => showCopiedToast('Could not copy annotation'))
+      }
     }
     await setAnnotationArchived(session.id, annotationId, archived)
     await onReload()
-  }, [onReload, session.id])
+  }, [onReload, parsedFiles, session.annotations, session.id])
 
   const setViewedAnnotation = useCallback(async (annotationId: string, viewed: boolean) => {
     onSessionChange(await setAnnotationViewed(session.id, annotationId, viewed))
@@ -2680,6 +2689,7 @@ function ReviewWorkspace({
                 narrativeGroups={narrativeGroups}
                 renderOverview={showGroups ? renderNarrativeOverview : undefined}
                 renderSectionBar={renderSectionBar}
+                sticky={stickyDiff}
                 layout={layout}
                 resolvedTheme={resolvedTheme}
                 hoveredAnnotationId={hoveredAnnotationId}
@@ -2716,7 +2726,7 @@ function ReviewWorkspace({
                 /> : <CodeView<ReviewLineAnnotation>
                   ref={viewerRef}
                   key={`${layout}:${resolvedTheme}`}
-                  className="diff-view"
+                  className={`diff-view${stickyDiff ? ' has-sticky-headers' : ''}`}
                   items={items}
                   options={diffOptions}
                   selectedLines={selection}
@@ -2732,20 +2742,22 @@ function ReviewWorkspace({
                   renderHeaderMetadata={renderHeaderMetadata}
                   renderAnnotation={(...args) => renderAnnotation(args[0])}
                 />}
-                <ScopeStickyOverlay
-                  scroller={diffScroller}
-                  files={parsedFiles}
-                  sessionId={session.id}
-                  contentKey={sessionContentKey}
-                  onNavigate={navigateToScopeLine}
-                />
-                <AnnotationStickyOverlay
-                  scroller={diffScroller}
-                  annotations={session.annotations}
-                  files={parsedFiles}
-                  collapsedFiles={collapsedFiles}
-                  renderCard={(annotation, replies) => renderInlineAnnotation(annotation, replies, true)}
-                />
+                {stickyDiff && <>
+                  <ScopeStickyOverlay
+                    scroller={diffScroller}
+                    files={parsedFiles}
+                    sessionId={session.id}
+                    contentKey={sessionContentKey}
+                    onNavigate={navigateToScopeLine}
+                  />
+                  <AnnotationStickyOverlay
+                    scroller={diffScroller}
+                    annotations={session.annotations}
+                    files={parsedFiles}
+                    collapsedFiles={collapsedFiles}
+                    renderCard={(annotation, replies) => renderInlineAnnotation(annotation, replies, true)}
+                  />
+                </>}
               </div>
             )}
             <OpenInEditorButton sessionId={session.id} editor={editor} stage={diffStage} />
@@ -4050,11 +4062,6 @@ function PullRequestSidebar({ details, commits, repositoryPath, onSetLabel, onSe
 }) {
   const checksShouldOpen = details.checkStatus === 'fail' || details.checkStatus === 'pending'
   const [checksOpen, setChecksOpen] = useState(checksShouldOpen)
-  const visibleChecks = details.checkStatus === 'fail'
-    ? details.checks.filter((check) => check.status === 'fail' || check.status === 'pending')
-    : details.checkStatus === 'pending'
-      ? details.checks.filter((check) => check.status === 'pending')
-      : details.checks
   return (
     <aside className="pr-overview-sidebar" aria-label="Pull request details">
       <section className="pr-sidebar-section pr-sidebar-status-section">
@@ -4120,11 +4127,11 @@ function PullRequestSidebar({ details, commits, repositoryPath, onSetLabel, onSe
           </strong>
           <ChevronIcon />
         </summary>
-        {visibleChecks.length === 0
+        {details.checks.length === 0
           ? <p className="pr-sidebar-empty">No checks reported.</p>
           : (
               <div className="pr-check-list">
-                {groupChecks(visibleChecks).map((group) => (
+                {groupChecks(details.checks).map((group) => (
                   <PullRequestCheckGroup
                     key={`${group.name}:${group.status}`}
                     name={group.name}
@@ -4229,11 +4236,16 @@ function groupChecks(checks: PullRequestCheckRun[]): Array<{
     group.push(check)
     groups.set(name, group)
   }
+  // Failing and running groups come first and start expanded; passed groups stay collapsed below.
   return Array.from(groups, ([name, groupedChecks]) => ({
     name,
     status: aggregateCheckRunStatus(groupedChecks),
-    checks: groupedChecks,
-  }))
+    checks: groupedChecks.sort((left, right) => checkRunStatusRank(left.status) - checkRunStatusRank(right.status)),
+  })).sort((left, right) => checkRunStatusRank(left.status) - checkRunStatusRank(right.status))
+}
+
+function checkRunStatusRank(status: PullRequestCheckRunStatus): number {
+  return status === 'fail' ? 0 : status === 'pending' ? 1 : status === 'pass' ? 2 : 3
 }
 
 function aggregateCheckRunStatus(checks: PullRequestCheckRun[]): PullRequestCheckRunStatus {
@@ -6680,10 +6692,13 @@ function AnnotationBody({
   comment: string
   onEdit?(caretOffset: number): void
 }) {
+  // Comments render as Markdown without raw HTML, so code-like text such as `Array<T>` stays literal.
+  // The edit caret offset is measured in rendered text, so it is approximate once Markdown syntax is hidden.
   return (
-    <p
-      className={onEdit == null ? undefined : 'is-editable'}
+    <div
+      className={`annotation-body${onEdit == null ? '' : ' is-editable'}`}
       onClick={onEdit == null ? undefined : (event) => {
+        if ((event.target as Element).closest('a') != null) return
         if (hasNonCollapsedSelectionIn(event.currentTarget)) return
         onEdit(annotationEditCaretOffset(
           event.currentTarget,
@@ -6693,8 +6708,16 @@ function AnnotationBody({
         ))
       }}
     >
-      {comment}
-    </p>
+      <Markdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        components={{
+          a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
+          pre: MarkdownPre,
+        }}
+      >
+        {comment}
+      </Markdown>
+    </div>
   )
 }
 

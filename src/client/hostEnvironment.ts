@@ -1,7 +1,7 @@
 import type { DictationStatus } from '../shared/dictation'
 import type { StartDictation } from './dictation'
 import type { ChatMessage } from '../shared/types'
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import { pageReveal, type RevealChannel } from './revealChannel'
 import { browserRouter, type AppRouter } from './router'
 
@@ -75,4 +75,26 @@ export function useMaxWidth(maxWidth: number): boolean {
     return () => media.removeEventListener('change', update)
   }, [layoutElement, maxWidth, query])
   return matches
+}
+
+/** Same breakpoint as the Monitor GUI's mobile layout. */
+const PHONE_QUERY = '(max-width: 767px)'
+
+function subscribeToPhoneQuery(onChange: () => void): () => void {
+  const media = window.matchMedia(PHONE_QUERY)
+  media.addEventListener('change', onChange)
+  return () => media.removeEventListener('change', onChange)
+}
+
+/**
+ * Whether the whole page is phone-sized. Deliberately ignores `layoutElement`, unlike `useMaxWidth`:
+ * a narrow panel in a desktop host is not a phone. CSS `@media` widths cannot express this, because
+ * `scopeStylesForHost` turns them into container queries.
+ */
+export function usePhonePage(): boolean {
+  return useSyncExternalStore(
+    subscribeToPhoneQuery,
+    () => window.matchMedia(PHONE_QUERY).matches,
+    () => false,
+  )
 }

@@ -2884,6 +2884,10 @@ body.resizing-panels * {
   --diffs-gap-block: 6px;
 }
 
+/* File headers inherit this, including those inside Pierre's shadow roots. */
+.diff-view { --diff-header-position: relative; }
+.diff-view.has-sticky-headers { --diff-header-position: sticky; }
+
 .has-section-bar {
   --section-bar-height: 28px;
   scroll-padding-top: var(--section-bar-height);
@@ -3075,7 +3079,7 @@ body.resizing-panels * {
 }
 
 .difftastic-file-header {
-  position: sticky;
+  position: var(--diff-header-position);
   top: var(--section-bar-height, 0px);
   z-index: 2;
   display: flex;
@@ -4777,19 +4781,68 @@ button.review-dictate:hover, .review-voice button:hover {
   color: var(--red);
 }
 
-.note-card p,
-.inline-annotation p {
+.annotation-body {
   margin: 5px 0 0;
+  overflow-wrap: anywhere;
   color: var(--text-soft);
   font-size: 13px;
-  line-height: 16px;
-  white-space: pre-wrap;
+  line-height: 18px;
 }
 
-.note-card p.is-editable,
-.inline-annotation p.is-editable {
+.annotation-body.is-editable {
   cursor: text;
 }
+
+.annotation-body > :first-child { margin-top: 0; }
+.annotation-body > :last-child { margin-bottom: 0; }
+.annotation-body p,
+.annotation-body ul,
+.annotation-body ol,
+.annotation-body blockquote,
+.annotation-body table,
+.annotation-body pre,
+.annotation-body .markdown-highlighted-code { margin: 0 0 0.6em; }
+.annotation-body h1,
+.annotation-body h2,
+.annotation-body h3,
+.annotation-body h4,
+.annotation-body h5,
+.annotation-body h6 { margin: 0.8em 0 0.4em; color: var(--text); font-size: 1em; font-weight: 650; }
+.annotation-body strong { color: var(--text); font-weight: 650; }
+.annotation-body a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.16em;
+}
+.annotation-body ul,
+.annotation-body ol { padding-left: 1.4em; }
+.annotation-body li + li { margin-top: 0.15em; }
+.annotation-body blockquote {
+  padding-left: 0.8em;
+  border-left: 2px solid var(--border-soft);
+  color: var(--muted);
+}
+.annotation-body code {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--surface-inset);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.annotation-body pre,
+.annotation-body .markdown-highlighted-code pre {
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-inset);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.annotation-body pre code { padding: 0; background: transparent; font-size: 1em; white-space: pre; }
+.annotation-body table { border-collapse: collapse; }
+.annotation-body th,
+.annotation-body td { padding: 2px 6px; border: 1px solid var(--border-soft); }
 
 .note-editor {
   margin-top: 7px;
