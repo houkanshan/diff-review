@@ -255,8 +255,8 @@ function PiChatConversation({ sessionId }: { sessionId: string }) {
     }
   }
 
-  const send = async () => {
-    const draftText = draft.trim()
+  const send = async (message = draft) => {
+    const draftText = message.trim()
     if (steering ? !draftText : !draftText && !explain) return
     if (sending || modelSaving) return
     setDraft('')
@@ -400,7 +400,7 @@ function PiChatConversation({ sessionId }: { sessionId: string }) {
             }}
           />
           <div className="pi-chat-composer-actions-end">
-            <DictationButton input={inputRef} disabled={sending || modelSaving || !piInstalled} onChange={setDraft} />
+            <DictationButton input={inputRef} disabled={sending || modelSaving || !piInstalled} onChange={setDraft} onSend={send} />
             <button
               type="button"
               className="pi-chat-explain-toggle"

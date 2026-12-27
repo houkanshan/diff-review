@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover'
 import { useQuery } from '@tanstack/react-query'
-import { Check, Mic, MicOff, RotateCcw, X } from 'lucide-react'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { ArrowUp, Check, Mic, MicOff, RotateCcw, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { DictationStatus } from '../shared/dictation'
 import { getDictationStatus } from './api'
 import { insertDictation } from './insertDictation'
@@ -24,9 +24,10 @@ function setupHelp(info?: DictationStatus) {
   }
 }
 
-export function DictationButton({ input, onChange, disabled }: {
+export function DictationButton({ input, onChange, onSend, disabled }: {
   input: RefObject<HTMLTextAreaElement | null>
   onChange(value: string): void
+  onSend?(value: string): void
   disabled: boolean
 }) {
   const { embedded, dictation } = useHostEnvironment()
@@ -43,14 +44,47 @@ export function DictationButton({ input, onChange, disabled }: {
   })
   const session = useRef<ReturnType<StartDictation> | null>(null)
   const [state, setState] = useState<VoiceState | null>(null)
-  const change = useRef(onChange)
-  useEffect(() => { change.current = onChange }, [onChange])
-  useEffect(() => () => session.current?.close(), [])
-  if (!start) return null
+  const actions = useRef({ onChange, onSend })
+  const panel = useRef<HTMLDivElement>(null)
+  const phase = useRef<VoiceState['phase']>('starting')
+  const held = useRef<AbortController | null>(null)
+  const sendFrom = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => { actions.current = { onChange, onSend } })
+  useEffect(() => () => {
+    held.current?.abort()
+    session.current?.close()
+  }, [])
 
   const status = availability.isError ? undefined : availability.data
   const info = !embedded && status?.status === 'ready' && !microphoneAvailable()
     ? { ...status, status: 'microphone' as const } : status
+  const ready = info?.status === 'ready' && !!start && !disabled
+  const active = state != null
+  // Keep the shortcut local to this editor, including a portaled popup in a shadow root.
+  useEffect(() => {
+    if (!ready && !active) return
+    const keydown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) return
+      const cancel = active && event.key === 'Escape'
+      if (!cancel && (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
+        || (event.key.toLowerCase() !== 'd' && event.code !== 'KeyD'))) return
+      const path = event.composedPath()
+      if (!(input.current && path.includes(input.current)) && !(panel.current && path.includes(panel.current))) return
+      event.preventDefault()
+      // Escape must not dismiss the parent drawer with its unsent draft.
+      if (cancel) {
+        event.stopPropagation()
+        discard()
+        return
+      }
+      if (event.repeat) return
+      if (active) finish(true)
+      else press()
+    }
+    window.addEventListener('keydown', keydown, true)
+    return () => window.removeEventListener('keydown', keydown, true)
+  }, [ready, active, input, start])
+  if (!start) return null
   if (!state && info?.status !== 'ready') {
     const checking = availability.isPending
     return (
@@ -71,33 +105,75 @@ export function DictationButton({ input, onChange, disabled }: {
   }
 
   const discard = () => {
-    if (state?.phase === 'failed') void availability.refetch()
+    if (phase.current === 'failed') void availability.refetch()
+    held.current?.abort()
+    held.current = null
+    sendFrom.current = undefined
     session.current?.close()
     session.current = null
     setState(null)
   }
+  const finish = (send: boolean) => {
+    if (phase.current !== 'recording') return
+    sendFrom.current = send && actions.current.onSend ? input.current?.value : undefined
+    session.current?.finish()
+  }
+  const press = (pointer?: number) => {
+    if (!ready || held.current || session.current) return
+    const controller = new AbortController()
+    held.current = controller
+    const started = performance.now()
+    const options = { signal: controller.signal, capture: true }
+    const release = () => {
+      controller.abort()
+      held.current = null
+      if (performance.now() - started < 350) return
+      if (phase.current === 'starting') discard()
+      else finish(true)
+    }
+    if (pointer == null) {
+      window.addEventListener('keyup', e => {
+        if (e.key === 'Meta' || e.key.toLowerCase() === 'd' || e.code === 'KeyD') release()
+      }, options)
+    } else {
+      window.addEventListener('pointerup', e => { if (e.pointerId === pointer) release() }, options)
+      window.addEventListener('pointercancel', e => { if (e.pointerId === pointer) discard() }, options)
+    }
+    window.addEventListener('blur', discard, { signal: controller.signal })
+    begin()
+  }
   const begin = () => {
-    if (session.current) return
+    if (!ready || session.current) return
+    phase.current = 'starting'
     setState({ phase: 'starting' })
     const insert = (spoken: string) => {
-      discard()
       const field = input.current
-      if (!field || field.disabled || field.readOnly || !spoken) return
+      const send = sendFrom.current !== undefined && sendFrom.current === field?.value
+      discard()
+      if (!field || field.disabled || field.readOnly || !spoken.trim()) return
       const { text: value, caret } = insertDictation(field.value, field.selectionStart, spoken)
-      change.current(value)
+      if (send && actions.current.onSend) {
+        actions.current.onSend(value)
+        return
+      }
+      actions.current.onChange(value)
       requestAnimationFrame(() => {
-        if (input.current !== field || field.value !== value) return
+        if (session.current || input.current !== field || field.value !== value) return
         if (!window.matchMedia('(max-width: 767px)').matches) field.focus({ preventScroll: true })
         field.setSelectionRange(caret, caret)
       })
     }
     try {
-      session.current = start(next => setState(previous =>
-        previous?.phase === next.phase && previous.text === next.text && previous.tentative === next.tentative &&
-          previous.notice === next.notice && previous.error === next.error && previous.canRetry === next.canRetry
-          ? previous : next
-      ), insert)
+      session.current = start(next => {
+        phase.current = next.phase
+        setState(previous =>
+          previous?.phase === next.phase && previous.text === next.text && previous.tentative === next.tentative &&
+            previous.notice === next.notice && previous.error === next.error && previous.canRetry === next.canRetry
+            ? previous : next
+        )
+      }, insert)
     } catch (error) {
+      phase.current = 'failed'
       setState({ phase: 'failed', error: error instanceof Error ? error.message : 'Microphone unavailable.' })
     }
   }
@@ -105,18 +181,26 @@ export function DictationButton({ input, onChange, disabled }: {
   return (
     <Popover.Root open={state != null}>
       <Popover.Trigger type="button" className="review-dictate" aria-label="Dictate"
-        title={embedded ? 'Dictate with Monitor' : 'Dictate with Hex on the Diff Review host'}
+        title={`${embedded ? 'Dictate with Monitor' : 'Dictate with Hex on the Diff Review host'} (⌘D) · Hold to ${onSend ? 'send' : 'insert'}`}
+        aria-keyshortcuts="Meta+D" style={{ touchAction: 'none', WebkitTouchCallout: 'none' }}
+        onContextMenu={event => event.preventDefault()}
+        onPointerDown={event => {
+          if (event.button !== 0 || !event.isPrimary || state) return
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          press(event.pointerId)
+        }}
         disabled={disabled || !!state} onClick={event => { event.preventBaseUIHandler(); begin() }}>
         <Mic size={15} />
       </Popover.Trigger>
       <HostPortal portal={Popover.Portal}>
         <Popover.Positioner side="top" align="end" sideOffset={6} className="review-voice-positioner">
-          <Popover.Popup className="review-voice" aria-label="Dictation" finalFocus={false}
+          <Popover.Popup ref={panel} className="review-voice" aria-label="Dictation" finalFocus={false} initialFocus={panel}
             onKeyDown={event => {
-              if (event.key === 'Escape') {
+              if (event.key === 'Enter' && event.target === event.currentTarget) {
                 event.preventDefault()
                 event.stopPropagation()
-                discard()
+                finish(true)
               }
             }}>
             {state && <>
@@ -127,9 +211,12 @@ export function DictationButton({ input, onChange, disabled }: {
                     recording ? 'Listening…' : 'Opening microphone…')}
               </span>
               {state.canRetry ? (
-                <button type="button" aria-label="Transcribe again" onClick={() => session.current?.retry()}><RotateCcw size={15} /></button>
+                <button type="button" aria-label="Transcribe again" onClick={() => { sendFrom.current = undefined; session.current?.retry() }}><RotateCcw size={15} /></button>
               ) : state.phase !== 'failed' && (
-                <button type="button" aria-label="Insert dictation" disabled={!recording} onClick={() => session.current?.finish()}><Check size={15} /></button>
+                <>
+                  <button type="button" aria-label="Insert dictation" title="Insert without sending" disabled={!recording} onClick={() => finish(false)}><Check size={15} /></button>
+                  {onSend && <button type="button" aria-label="Send dictation" title="Send" disabled={!recording || disabled} onClick={() => finish(true)}><ArrowUp size={15} /></button>}
+                </>
               )}
             </>}
           </Popover.Popup>
