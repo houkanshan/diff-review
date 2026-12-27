@@ -28,7 +28,7 @@ export interface DiffReviewMountOptions {
   /** Receives every in-app navigation as a route path. */
   onPathChange?(path: string): void
   /** Capture on the host, not the potentially remote review daemon. */
-  startDictation?: HostEnvironment['startDictation']
+  dictation?: HostEnvironment['dictation']
   /** Lets the host route Find to this review only while its code viewer is available. */
   onSearchChange?(openSearch: (() => void) | null): void
   /**
@@ -71,7 +71,7 @@ function HostedClient({
   path,
   onPathChange,
   onSearchChange,
-  startDictation,
+  dictation,
   onSendToChat,
   reveal,
 }: {
@@ -80,7 +80,7 @@ function HostedClient({
   path: string
   onPathChange?(path: string): void
   onSearchChange?: DiffReviewMountOptions['onSearchChange']
-  startDictation?: DiffReviewMountOptions['startDictation']
+  dictation?: DiffReviewMountOptions['dictation']
   onSendToChat?: DiffReviewMountOptions['onSendToChat']
   reveal: RevealChannel
 }) {
@@ -97,10 +97,10 @@ function HostedClient({
     portalContainer,
     hotkeyTarget: container,
     onSearchChange,
-    startDictation,
+    dictation,
     onSendToChat,
     reveal,
-  }), [container, onPathChange, onSearchChange, onSendToChat, startDictation, path, portalContainer, reveal, shadow])
+  }), [container, onPathChange, onSearchChange, onSendToChat, dictation, path, portalContainer, reveal, shadow])
   useEffect(() => () => queryClient.clear(), [queryClient])
   return (
     <HostEnvironmentContext.Provider value={environment}>
@@ -139,7 +139,7 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
   const render = () => {
     root?.render(
       <StrictMode>
-        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} startDictation={options.startDictation} onSendToChat={options.onSendToChat} reveal={reveal} />
+        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} dictation={options.dictation} onSendToChat={options.onSendToChat} reveal={reveal} />
       </StrictMode>,
     )
   }

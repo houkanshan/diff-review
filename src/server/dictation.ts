@@ -1,13 +1,31 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import type { DictationStatus } from '../shared/dictation.js'
 import { AppError } from './errors.js'
 
 const MAX_BYTES = 16 * 1024 * 1024
 let transcribing = false
+
+/** Probe the same executable and selected model that handle the recording. */
+export async function dictationStatus(): Promise<DictationStatus> {
+  const host = hostname()
+  try {
+    const { stdout } = await promisify(execFile)('hex', ['status', '--json'], { timeout: 5000 })
+    const { model } = JSON.parse(stdout)
+    if (typeof model?.installed !== 'boolean') return { host, status: 'outdated' }
+    const status = model.installed ? 'ready' : model.preparing ? 'preparing' : 'no-model'
+    return { host, status }
+  } catch (error) {
+    const code = (error as { code?: string | number }).code
+    if (code === 'ENOENT') return { host, status: 'not-installed' }
+    if (code === 3) return { host, status: 'not-running' }
+    return { host, status: 'unavailable' }
+  }
+}
 
 /** Standalone reviews have no Monitor connection. Keep one bounded upload in a
  * private directory and let the local Hex CLI use its selected offline model. */

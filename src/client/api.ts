@@ -1,3 +1,4 @@
+import type { DictationStatus } from '../shared/dictation'
 import type { EditorId } from '../shared/editor'
 import type {
   AddAnnotationInput,
@@ -461,6 +462,10 @@ export function getDifftasticFile(
   return limitHeavyRequest(() => request(
     `/api/sessions/${encodeURIComponent(sessionId)}/difftastic?path=${encodeURIComponent(filePath)}`,
   ))
+}
+
+export function getDictationStatus(): Promise<DictationStatus> {
+  return request('/api/dictation')
 }
 
 export function transcribeRecording(audio: Blob, signal: AbortSignal): Promise<{ text: string }> {

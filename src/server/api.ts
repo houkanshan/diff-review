@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { ApiAuth } from './auth.js'
-import { transcribe } from './dictation.js'
+import { dictationStatus, transcribe } from './dictation.js'
 
 import type {
   AddAnnotationInput,
@@ -240,6 +240,10 @@ export class ApiHandler {
 
     if (method === 'GET' && url.pathname === '/api/health') {
       sendJson(response, 200, { app: 'diff-review', ok: true })
+      return
+    }
+    if (method === 'GET' && url.pathname === '/api/dictation') {
+      sendJson(response, 200, await dictationStatus())
       return
     }
     if (method === 'POST' && url.pathname === '/api/dictation') {

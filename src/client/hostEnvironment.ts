@@ -1,3 +1,4 @@
+import type { DictationStatus } from '../shared/dictation'
 import type { StartDictation } from './dictation'
 import type { ChatMessage } from '../shared/types'
 import { createContext, useContext, useEffect, useState } from 'react'
@@ -21,7 +22,7 @@ export interface HostEnvironment {
   portalContainer: HTMLElement | undefined
   /** Element that owns single-key shortcuts; `undefined` listens on the whole document. */
   hotkeyTarget: HTMLElement | undefined
-  startDictation?: StartDictation
+  dictation?: { status(): Promise<DictationStatus>; start: StartDictation }
   onSearchChange?(openSearch: (() => void) | null): void
   /** Delivers comments to the host's chat and records them as sent; rejects when not accepted. */
   onSendToChat?(message: ChatMessage): Promise<void>

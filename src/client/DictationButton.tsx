@@ -1,12 +1,27 @@
 import { Popover } from '@base-ui/react/popover'
-import { Check, Mic, RotateCcw, X } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Check, Mic, MicOff, RotateCcw, X } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { DictationStatus } from '../shared/dictation'
+import { getDictationStatus } from './api'
+import { insertDictation } from './insertDictation'
 import { HostPortal } from './HostPortal'
 import { useHostEnvironment } from './hostEnvironment'
-import { recordLocally, type StartDictation, type VoiceState } from './dictation'
+import { microphoneAvailable, recordLocally, type StartDictation, type VoiceState } from './dictation'
 
-function space(left: string, right: string) {
-  return /[\p{Script=Latin}\p{N}.,!?)]$/u.test(left) && /^[\p{Script=Latin}\p{N}]/u.test(right) ? ' ' : ''
+function setupHelp(info?: DictationStatus) {
+  const host = info?.host
+  switch (info?.status) {
+    case 'unsupported': return 'Monitor dictation requires Hex on a Mac.'
+    case 'not-installed':
+    case 'outdated':
+      return <>{info.status === 'outdated' ? 'Update' : 'Install'} <a href="https://anoma.ly/hex" target="_blank" rel="noreferrer">Hex</a> on {host}, then open it and download a voice model.</>
+    case 'no-model': return <>Download a voice model in Hex settings on {host}, or run <code>hex model install</code> there.</>
+    case 'preparing': return <>Hex on {host} is preparing its voice model. Dictation will turn on when it is ready.</>
+    case 'not-running': return <>Open Hex on {host}, then try again.</>
+    case 'microphone': return 'Use HTTPS or localhost and a browser with microphone support.'
+    default: return 'Could not check dictation. Check that the server is up to date and try again.'
+  }
 }
 
 export function DictationButton({ input, onChange, disabled }: {
@@ -14,9 +29,18 @@ export function DictationButton({ input, onChange, disabled }: {
   onChange(value: string): void
   disabled: boolean
 }) {
-  const { embedded, startDictation } = useHostEnvironment()
-  // An embedded review never uploads the user's audio to a remote review daemon.
-  const start = embedded ? startDictation : recordLocally
+  const { embedded, dictation } = useHostEnvironment()
+  // Never check or record against a remote review daemon in embedded mode.
+  const start = embedded ? dictation?.start : recordLocally
+  const availability = useQuery({
+    queryKey: ['dictation', embedded],
+    queryFn: embedded ? dictation?.status : getDictationStatus,
+    enabled: !!start,
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: query => query.state.data?.status === 'preparing' ? 5000 : false,
+  })
   const session = useRef<ReturnType<StartDictation> | null>(null)
   const [state, setState] = useState<VoiceState | null>(null)
   const change = useRef(onChange)
@@ -24,7 +48,30 @@ export function DictationButton({ input, onChange, disabled }: {
   useEffect(() => () => session.current?.close(), [])
   if (!start) return null
 
+  const status = availability.isError ? undefined : availability.data
+  const info = !embedded && status?.status === 'ready' && !microphoneAvailable()
+    ? { ...status, status: 'microphone' as const } : status
+  if (!state && info?.status !== 'ready') {
+    const checking = availability.isPending
+    return (
+      <Popover.Root key="setup" onOpenChange={open => { if (open) void availability.refetch() }}>
+        <Popover.Trigger type="button" className="review-dictate" disabled={checking}
+          aria-label={checking ? 'Checking dictation' : 'Dictation unavailable'} title="Set up dictation">
+          <MicOff size={15} />
+        </Popover.Trigger>
+        <HostPortal portal={Popover.Portal}>
+          <Popover.Positioner side="top" align="end" sideOffset={6} className="review-voice-positioner">
+            <Popover.Popup className="review-voice" aria-label="Set up dictation">
+              <span>{setupHelp(info)}</span>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </HostPortal>
+      </Popover.Root>
+    )
+  }
+
   const discard = () => {
+    if (state?.phase === 'failed') void availability.refetch()
     session.current?.close()
     session.current = null
     setState(null)
@@ -36,15 +83,12 @@ export function DictationButton({ input, onChange, disabled }: {
       discard()
       const field = input.current
       if (!field || field.disabled || field.readOnly || !spoken) return
-      const before = field.value.slice(0, field.selectionStart)
-      const after = field.value.slice(field.selectionStart)
-      const prefix = before + space(before, spoken) + spoken + space(spoken, after)
-      const value = prefix + after
+      const { text: value, caret } = insertDictation(field.value, field.selectionStart, spoken)
       change.current(value)
       requestAnimationFrame(() => {
         if (input.current !== field || field.value !== value) return
         if (!window.matchMedia('(max-width: 767px)').matches) field.focus({ preventScroll: true })
-        field.setSelectionRange(prefix.length, prefix.length)
+        field.setSelectionRange(caret, caret)
       })
     }
     try {

@@ -14,6 +14,10 @@ export type StartDictation = (
   insert: (spoken: string) => void,
 ) => { close(): void; finish(): void; retry(): void }
 
+export function microphoneAvailable() {
+  return window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined'
+}
+
 /** The standalone page sends audio only to its own authenticated daemon. */
 export const recordLocally: StartDictation = (update, insert) => {
   const controller = new AbortController()
@@ -50,7 +54,7 @@ export const recordLocally: StartDictation = (update, insert) => {
     update({ phase: 'finishing' })
   }
   const start = async () => {
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!microphoneAvailable()) {
       return fail('Use HTTPS or localhost and a browser with microphone support.')
     }
     const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type))

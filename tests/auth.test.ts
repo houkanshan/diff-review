@@ -39,6 +39,7 @@ describe('daemon authentication boundary', () => {
     await withServer(config, async base => {
       const url = base + '/api/dictation'
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'audio/webm' }
+      expect((await fetch(url)).status).toBe(401)
       expect((await fetch(url, { method: 'POST' })).status).toBe(401)
       expect((await fetch(url, { method: 'POST', headers })).status).toBe(400)
       expect((await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'text/plain' }, body: 'not audio' })).status).toBe(415)
