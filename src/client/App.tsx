@@ -1815,7 +1815,16 @@ function ReviewWorkspace({
     return () => register?.(null)
   }, [searchAvailable, host.embedded, host.onSearchChange, openSearch])
 
-  useHotkey('V', () => {
+  useHotkey('V', (event) => {
+    // Diff text need not take focus. Only consume the document shortcut for the
+    // hovered or focused mount; other review tabs share this document too.
+    if (event.defaultPrevented || event.isComposing) return
+    const target = host.hotkeyTarget
+    if (target && !event.composedPath().includes(target) && !target.matches(':hover')) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.repeat) return
+
     const pointer = lastPointerRef.current
     // Hit-test now, like files. Hover state goes stale on scroll, collapse, and blur.
     const annotationId = pointer != null
@@ -1844,9 +1853,10 @@ function ReviewWorkspace({
     })
   }, {
     enabled: pullRequest == null || pullRequestView === 'diff',
-    target: host.hotkeyTarget,
+    conflictBehavior: 'allow',
+    preventDefault: false,
+    stopPropagation: false,
     ignoreInputs: true,
-    requireReset: true,
     meta: {
       name: 'Toggle viewed',
       description: 'Toggle viewed for the hovered annotation or current file',
