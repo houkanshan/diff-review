@@ -20,6 +20,7 @@ import type {
   SentToChatInput,
   SetSectionInput,
 } from '../shared/types.js'
+import { sessionUsesFullCommitRange } from '../shared/types.js'
 import type { ResolvedReview } from './git.js'
 import { AppError } from './errors.js'
 
@@ -323,6 +324,19 @@ export class ReviewStore {
     return row == null ? null : this.sessionFromRow(row)
   }
 
+  /** The checkout's newest branch review, unless it shows only some of its commits. */
+  findBranchReview(repositoryRoot: string): ReviewSession | null {
+    const row = this.database
+      .prepare(`
+        SELECT * FROM sessions
+        WHERE repository_root = ? AND target_json = ?
+        ORDER BY number DESC LIMIT 1
+      `)
+      .get(repositoryRoot, JSON.stringify({ kind: 'branch-worktree' } satisfies ReviewTarget)) as unknown as SessionRow | undefined
+    const session = row == null ? null : this.sessionFromRow(row)
+    return session != null && sessionUsesFullCommitRange(session) ? session : null
+  }
+
   findLocalRevision(
     repositoryRoot: string,
     baseOid: string,
@@ -381,12 +395,17 @@ export class ReviewStore {
     return [...revisions.values()]
   }
 
-  getSession(id: string): ReviewSession {
+  findSession(id: string): ReviewSession | null {
     const row = this.database
       .prepare('SELECT * FROM sessions WHERE id = ?')
       .get(id) as unknown as SessionRow | undefined
-    if (row == null) throw new AppError('SESSION_NOT_FOUND', `Review session not found: ${id}`, 404)
-    return this.sessionFromRow(row)
+    return row == null ? null : this.sessionFromRow(row)
+  }
+
+  getSession(id: string): ReviewSession {
+    const session = this.findSession(id)
+    if (session == null) throw new AppError('SESSION_NOT_FOUND', `Review session not found: ${id}`, 404)
+    return session
   }
 
   /**

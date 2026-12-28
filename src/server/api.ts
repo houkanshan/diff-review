@@ -11,6 +11,7 @@ import type {
   AddPullRequestCommentInput,
   ApiErrorShape,
   CreateSessionInput,
+  FileDiffRequest,
   OpenPullRequestInput,
   SquashMergePullRequestInput,
   SubmitPullRequestReviewInput,
@@ -101,6 +102,7 @@ import {
   typesafeApiKey,
 } from './jev.js'
 import { PiReviewRunner } from './pi.js'
+import { findFileDiff } from './fileDiff.js'
 import { ReviewStore } from './store.js'
 import { serveStaticClient } from './staticClient.js'
 
@@ -473,17 +475,18 @@ export class ApiHandler {
 
     if (method === 'POST' && url.pathname === '/api/sessions') {
       const input = parseCreateSessionInput(await readJson(request))
-      const root = await resolveRepository(input.repositoryPath)
-      const ignoreWhitespace = true
-      const resolved = await resolveTarget(root, input.target, ignoreWhitespace)
-      const session = this.createOrReuseSession(
-        root,
-        input.target,
-        resolved,
-        ignoreWhitespace,
-      )
-      this.emitSessionUpdate(session.id)
-      sendJson(response, 201, session)
+      sendJson(response, 201, await this.openReview(await resolveRepository(input.repositoryPath), input.target, true))
+      return
+    }
+
+    if (method === 'POST' && url.pathname === '/api/file-diff') {
+      sendJson(response, 200, await findFileDiff({
+        find: (id) => this.store.findSession(id),
+        findBranchReview: (root) => this.store.findBranchReview(root),
+        isStale: (session) => this.isStale(session),
+        refresh: (session) => this.refreshReview(session),
+        open: (root, target) => this.openReview(root, target, true),
+      }, parseFileDiffRequest(await readJson(request))))
       return
     }
 
@@ -540,37 +543,13 @@ export class ApiHandler {
     }
 
     if (method === 'GET' && freshnessMatch != null) {
-      const id = freshnessMatch[1] ?? ''
-      const session = this.store.getSession(id)
-      const resolved = this.store.getResolvedReview(id)
-      const live = await computeReviewFingerprint(session.repositoryRoot, session.target)
-      // PR fingerprints are `pr:<n>` and skip GitHub on poll. Legacy PR sessions
-      // stored no fingerprint, so the range SHA fallback always looked stale.
-      const stored = session.target.kind === 'pr'
-        ? (resolved.fingerprint ?? live)
-        : storedReviewFingerprint(resolved)
-      const payload: SessionFreshness = { stale: stored != null && live !== stored }
+      const payload: SessionFreshness = { stale: await this.isStale(this.store.getSession(freshnessMatch[1] ?? '')) }
       sendJson(response, 200, payload)
       return
     }
 
     if (method === 'POST' && refreshMatch != null) {
-      const id = refreshMatch[1] ?? ''
-      const session = this.store.getSession(id)
-      const resolved = await resolveTarget(
-        session.repositoryRoot,
-        session.target,
-        session.ignoreWhitespace,
-      )
-      // Range/PR refresh follows the current target; a new SHA pair opens or reuses that revision.
-      const updated = this.createOrReuseSession(
-        session.repositoryRoot,
-        session.target,
-        resolved,
-        session.ignoreWhitespace,
-      )
-      this.emitSessionUpdate(updated.id)
-      sendJson(response, 200, updated)
+      sendJson(response, 200, await this.refreshReview(this.store.getSession(refreshMatch[1] ?? '')))
       return
     }
 
@@ -1181,6 +1160,29 @@ export class ApiHandler {
     return currentSession
   }
 
+  private async isStale(session: ReviewSession): Promise<boolean> {
+    const resolved = this.store.getResolvedReview(session.id)
+    const live = await computeReviewFingerprint(session.repositoryRoot, session.target)
+    // PR fingerprints are `pr:<n>` and skip GitHub on poll. Legacy PR sessions
+    // stored no fingerprint, so the range SHA fallback always looked stale.
+    const stored = session.target.kind === 'pr'
+      ? (resolved.fingerprint ?? live)
+      : storedReviewFingerprint(resolved)
+    return stored != null && live !== stored
+  }
+
+  private async openReview(root: string, target: ReviewTarget, ignoreWhitespace: boolean): Promise<ReviewSession> {
+    const resolved = await resolveTarget(root, target, ignoreWhitespace)
+    const session = this.createOrReuseSession(root, target, resolved, ignoreWhitespace)
+    this.emitSessionUpdate(session.id)
+    return session
+  }
+
+  /** Follows the review's target: a new SHA pair opens or reuses that revision. */
+  private refreshReview(session: ReviewSession): Promise<ReviewSession> {
+    return this.openReview(session.repositoryRoot, session.target, session.ignoreWhitespace)
+  }
+
   private createOrReuseSession(
     root: string,
     target: ReviewTarget,
@@ -1273,6 +1275,26 @@ function parseCreateSessionInput(value: unknown): CreateSessionInput {
   const object = expectObject(value)
   const repositoryPath = expectString(object.repositoryPath, 'repositoryPath')
   return { repositoryPath, target: parseTarget(object.target) }
+}
+
+function parseFileDiffRequest(value: unknown): FileDiffRequest {
+  const object = expectObject(value)
+  const file = expectString(object.file, 'file')
+  if (!path.isAbsolute(file) || file.includes('\0')) throw new AppError('INVALID_INPUT', 'file must be an absolute path')
+  let lines: FileDiffRequest['lines'] = null
+  if (object.lines != null) {
+    const { start, end } = expectObject(object.lines)
+    if (typeof start !== 'number' || typeof end !== 'number' || !Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {
+      throw new AppError('INVALID_INPUT', 'lines must be an ascending range of line numbers')
+    }
+    lines = { start, end }
+  }
+  return {
+    file,
+    lines,
+    revision: object.revision == null ? null : expectString(object.revision, 'revision'),
+    currentSessionId: object.currentSessionId == null ? null : expectString(object.currentSessionId, 'currentSessionId'),
+  }
 }
 
 function parsePullRequestListView(value: string): PullRequestListView {

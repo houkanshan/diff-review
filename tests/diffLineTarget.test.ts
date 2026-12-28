@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { isLineInHunks, lineTargetInFile } from '../src/client/diffLineTarget'
-import { parseReviewPatch } from '../src/client/parseReviewPatch'
+import { parseReviewPatch } from '../src/shared/parseReviewPatch'
 
 const patch = `diff --git a/a.ts b/a.ts
 index 1111111..2222222 100644

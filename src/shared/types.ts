@@ -263,6 +263,27 @@ export interface AddGlobalCommentInput {
   source: 'user' | 'agent'
 }
 
+/** Asks which review shows lines of the new version of an absolute path. */
+export interface FileDiffRequest {
+  file: string
+  lines: { start: number; end: number } | null
+  /** A commit or range; null for the current changes. */
+  revision: string | null
+  /** The review the reader already has open. */
+  currentSessionId: string | null
+}
+
+export type FileDiffResult =
+  | { source: 'none' }
+  | {
+      source: 'current' | 'linked'
+      sessionId: string
+      /** Relative to the repository root. */
+      filePath: string
+      /** The file changed after this review, which has comments and so was not refreshed. */
+      stale: boolean
+    }
+
 export interface SessionFreshness {
   stale: boolean
 }

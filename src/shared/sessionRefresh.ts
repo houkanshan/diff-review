@@ -1,4 +1,4 @@
-import { sessionUsesFullCommitRange, type ReviewSession } from '../shared/types'
+import { sessionUsesFullCommitRange, type ReviewSession } from './types.js'
 
 // Archived annotations still belong to the revision; never move away from them automatically.
 export function canAutoRefreshReview(

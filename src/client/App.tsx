@@ -14,7 +14,7 @@ import {
 } from '@pierre/diffs'
 import { parseReviewCommentDiff } from '../shared/reviewCommentDiff'
 import { compareReviewFilePaths, compareReviewPathEntries } from './reviewFileOrder'
-import { parseReviewPatch } from './parseReviewPatch'
+import { parseReviewPatch } from '../shared/parseReviewPatch'
 import { Checkbox } from '@base-ui/react/checkbox'
 import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
@@ -225,7 +225,8 @@ import { type AppRoute } from './router'
 import { useHostEnvironment, usePhonePage } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
 import { DictationButton } from './DictationButton'
-import { canAutoRefreshReview } from './sessionRefresh'
+import { canAutoRefreshReview } from '../shared/sessionRefresh'
+import { holdDraft, takeHeldDraft } from './heldDrafts'
 import { hasDocumentSelection } from './documentSelection'
 import { subscribeSessionEvents } from './sessionEvents'
 import {
@@ -1206,8 +1207,6 @@ function ReviewWorkspaceStore({
   const [store] = useState(() => createStore())
   useLayoutEffect(() => {
     store.set(composerSessionIdAtom, sessionId)
-    store.set(composerSelectionAtom, null)
-    store.set(composerDraftAtom, EMPTY_COMPOSER_DRAFT)
     store.set(activeFilePathAtom, null)
   }, [sessionId, store])
   return <Provider store={store}>{children}</Provider>
@@ -1333,12 +1332,15 @@ function ReviewWorkspace({
     })
   }, [store])
 
-  useEffect(() => {
-    setSelection(null)
-    setComposerSelection(null)
-    setComposerDraft(EMPTY_COMPOSER_DRAFT)
+  // Layout effects, so an unsaved comment is held before the next review's state replaces it.
+  useLayoutEffect(() => {
+    const held = takeHeldDraft(session.id, session.patch)
+    setSelection(held?.selection ?? null)
+    setComposerSelection(held?.selection ?? null)
+    setComposerDraft(held?.draft ?? EMPTY_COMPOSER_DRAFT)
     setActiveFilePath(null)
-  }, [session.patch, setActiveFilePath, setComposerDraft, setComposerSelection])
+    return () => holdDraft(session.id, session.patch, store.get(composerSelectionAtom), store.get(composerDraftAtom))
+  }, [session.id, session.patch, setActiveFilePath, setComposerDraft, setComposerSelection, store])
 
   useEffect(() => {
     setReviewCommentAvailable(pullRequest != null && sessionUsesFullCommitRange(session))
@@ -2218,11 +2220,23 @@ function ReviewWorkspace({
   const [pendingReveal, setPendingReveal] = useState<RevealTarget & { reloaded?: boolean } | null>(null)
   const reloadingReveal = useRef<object | null>(null)
   useEffect(() => {
-    if (revealTarget == null || revealTarget.sessionId !== session.id) return
+    if (revealTarget == null) return
+    if (revealTarget.sessionId !== session.id) {
+      if (store.get(composerSelectionAtom) == null || store.get(composerDraftAtom).comment.trim() === '') return
+      // Following the request would leave the unsaved comment behind in this review.
+      host.reveal.done(revealTarget)
+      if ('file' in revealTarget && parsedFiles.some((file) => file.name === revealTarget.file.path)) {
+        setPendingReveal({ ...revealTarget, sessionId: session.id })
+        showCopiedToast('Not refreshed, to keep your unsaved comment', 6000)
+      } else {
+        showCopiedToast('Save or discard your comment to open the updated review', 6000)
+      }
+      return
+    }
     // Claimed at once, so the page neither navigates for it nor offers it to another workspace.
     host.reveal.done(revealTarget)
     setPendingReveal(revealTarget)
-  }, [host.reveal, revealTarget, session.id])
+  }, [host.reveal, parsedFiles, revealTarget, session.id, store])
   const revealLatest = useRef({ navigateToLine, diffLocator })
   revealLatest.current = { navigateToLine, diffLocator }
   const stopSettling = useRef<() => void>(() => {})

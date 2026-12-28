@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canAutoRefreshReview } from '../src/client/sessionRefresh'
+import { canAutoRefreshReview } from '../src/shared/sessionRefresh'
 import type { ReviewSession, SessionAnnotation } from '../src/shared/types'
 
 const session: ReviewSession = {

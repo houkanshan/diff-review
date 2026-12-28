@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { parsePatchFiles } from '@pierre/diffs'
 
 import { buildCodeViewItems } from '../src/client/annotationComposer.js'
-import { parseReviewPatch } from '../src/client/parseReviewPatch.js'
+import { parseReviewPatch } from '../src/shared/parseReviewPatch.js'
 
 const deleted = `diff --git a/old/data.xml b/old/data.xml
 deleted file mode 100644
