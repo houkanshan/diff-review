@@ -226,7 +226,7 @@ import { useHostEnvironment, usePhonePage } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
 import { DictationButton } from './DictationButton'
 import { canAutoRefreshReview } from '../shared/sessionRefresh'
-import { holdDraft, takeHeldDraft } from './heldDrafts'
+import { holdDraft, settleHeldDraft, takeHeldDraft } from './heldDrafts'
 import { hasDocumentSelection } from './documentSelection'
 import { subscribeSessionEvents } from './sessionEvents'
 import {
@@ -1334,12 +1334,13 @@ function ReviewWorkspace({
 
   // Layout effects, so an unsaved comment is held before the next review's state replaces it.
   useLayoutEffect(() => {
-    const held = takeHeldDraft(session.id, session.patch)
+    const contentKey = patchContentKey(session.patch)
+    const held = takeHeldDraft(session.id, contentKey)
     setSelection(held?.selection ?? null)
     setComposerSelection(held?.selection ?? null)
     setComposerDraft(held?.draft ?? EMPTY_COMPOSER_DRAFT)
     setActiveFilePath(null)
-    return () => holdDraft(session.id, session.patch, store.get(composerSelectionAtom), store.get(composerDraftAtom))
+    return () => holdDraft(session.id, contentKey, store.get(composerSelectionAtom), store.get(composerDraftAtom))
   }, [session.id, session.patch, setActiveFilePath, setComposerDraft, setComposerSelection, store])
 
   useEffect(() => {
@@ -6889,6 +6890,7 @@ function InlineComposer({
   const [draft, setDraft] = useAtom(composerDraftAtom)
   const commentInput = useRef<HTMLTextAreaElement>(null)
   const sessionId = useAtomValue(composerSessionIdAtom)
+  const store = useStore()
   const reviewCommentAvailable = useAtomValue(reviewCommentAvailableAtom) &&
     annotationRangeFromSelection(selection).endSide == null
 
@@ -6901,6 +6903,8 @@ function InlineComposer({
       range.endSide == null
         ? 'review-comment'
         : 'annotation'
+    // The reader may move to another review or comment before this finishes; leave that one alone.
+    const isShown = () => store.get(composerSelectionAtom) === selection
     setDraft((current) => ({ ...current, busy: true, error: null }))
     try {
       await addAnnotation(sessionId, {
@@ -6910,15 +6914,14 @@ function InlineComposer({
         source: 'user',
         intent: effectiveIntent,
       })
-      await onSubmitted()
     } catch (caught) {
-      setDraft((current) => ({
-        ...current,
-        error: caught instanceof Error ? caught.message : String(caught),
-      }))
-    } finally {
-      setDraft((current) => ({ ...current, busy: false }))
+      const message = caught instanceof Error ? caught.message : String(caught)
+      settleHeldDraft(sessionId, selection, message)
+      if (isShown()) setDraft((current) => ({ ...current, busy: false, error: message }))
+      return
     }
+    settleHeldDraft(sessionId, selection, null)
+    if (isShown()) await onSubmitted()
   }
 
   return (

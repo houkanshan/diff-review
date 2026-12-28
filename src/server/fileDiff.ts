@@ -70,8 +70,14 @@ export async function findFileDiff(reviews: FileDiffReviews, request: FileDiffRe
   )
   /** Follows new changes only where the page itself would, so comments are never left behind. */
   const latest = async (session: ReviewSession): Promise<Candidate> => {
-    if (!(await reviews.isStale(session))) return candidate(session)
-    return canAutoRefreshReview(session, false) ? candidate(await reviews.refresh(session)) : candidate(session, true)
+    try {
+      if (!(await reviews.isStale(session))) return candidate(session)
+      if (canAutoRefreshReview(session, false)) return candidate(await reviews.refresh(session))
+    } catch (error) {
+      // Its comparison no longer exists, such as a range to a deleted branch; the saved patch still does.
+      if (!(error instanceof AppError && error.status < 500)) throw error
+    }
+    return candidate(session, true)
   }
   /** Null when Git has no such comparison here, such as an unknown revision or no default branch. */
   const open = async (target: ReviewTarget): Promise<Candidate | null> => {

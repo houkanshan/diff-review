@@ -85,7 +85,7 @@ Narrative sections belong to a review session and are addressed by a stable pref
 
 **Find a file's diff.** `POST /api/file-diff` (`src/server/fileDiff.ts`) takes an absolute path, optional new-side lines, and an optional commit or range, and names the review that shows them. A host uses it for links to changed code; Diff Review owns the choice because it depends on patch parsing and refresh rules. Without a revision it tries the review the reader has open, then the newest full `branch-worktree` review of the checkout holding the file, opening one when needed. Stale reviews are refreshed under the same `canAutoRefreshReview` rule as the page. A commented branch review that misses the lines gives way to a new one and stays saved.
 
-**Keep unsaved comments.** The composer's text survives unmounting (`heldDrafts.ts`, page memory only) and returns when the same review shows the same patch. While one is open, a reveal request for another review is not followed: requested lines are shown in the current review when it has the file, otherwise a notice explains why nothing opened.
+**Keep unsaved comments.** The composer's text survives unmounting (`heldDrafts.ts`, page memory only) and returns when the same review shows the same patch, unless a submission running meanwhile saved it. While one is open, a reveal request for another review is not followed: requested lines are shown in the current review when it has the file, otherwise a notice explains why nothing opened.
 
 **Annotate.** Browser composer or `diff-review annotate` → `POST /api/sessions/:id/annotations` → `validateAnnotationTarget` → SQLite → SSE `session-updated`. Client SSE uses a Web Lock leader plus BroadcastChannel so one tab holds the stream.
 

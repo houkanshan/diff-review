@@ -131,6 +131,14 @@ it('opens a commit or range, and finds nothing for one that does not exist', asy
   expect(await find('b.ts', { revision: oid })).toEqual({ source: 'none' })
 })
 
+it('still finds a diff when the open review compares a deleted branch', async () => {
+  git('branch', 'topic')
+  const session = await post<ReviewSession>('sessions', { repositoryPath: root, target: { kind: 'range', expression: 'origin/main..topic' } })
+  git('branch', '-D', 'topic')
+  expect(await find('b.ts', { currentSessionId: session.id })).toMatchObject({ source: 'linked', filePath: 'b.ts' })
+  expect(await find('a.ts', { currentSessionId: session.id })).toMatchObject({ source: 'current', sessionId: session.id })
+})
+
 it('rejects malformed requests', async () => {
   for (const request of [{ file: 'b.ts' }, { lines: { start: 0, end: 1 } }, { lines: { start: 3, end: 1 } }, { lines: '1-3' }]) {
     await expect(post('file-diff', { file: path.join(root, 'b.ts'), ...request })).rejects.toThrow('400')
