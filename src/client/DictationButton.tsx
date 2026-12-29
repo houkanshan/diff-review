@@ -28,6 +28,23 @@ function setupHelp(info?: DictationStatus) {
 /** Focusing a text field on these devices opens the on-screen keyboard, and only during a tap. */
 const touchKeyboard = () => window.matchMedia('(pointer: coarse)').matches
 
+/** The last few seconds of loudness, newest on the right. */
+function DictationLevels({ levels }: { levels: number[] }) {
+  const track = useRef<HTMLDivElement>(null)
+  // Slide each new bar in, so the wave flows instead of jumping ten times a second.
+  useLayoutEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    track.current?.animate([{ transform: 'translateX(5px)' }, { transform: 'none' }], 100)
+  }, [levels])
+  return (
+    <div className="review-voice-levels" aria-hidden="true">
+      <div ref={track}>
+        {levels.map((level, index) => <i key={index} style={{ height: `${Math.max(10, level ** 1.6 * 100)}%` }} />)}
+      </div>
+    </div>
+  )
+}
+
 export function DictationButton({ input, onChange, onSend, disabled, standing = false }: {
   input: RefObject<HTMLTextAreaElement | null>
   onChange(value: string): void
@@ -187,7 +204,7 @@ export function DictationButton({ input, onChange, onSend, disabled, standing = 
       session.current = start(next => {
         phase.current = next.phase
         setState(previous =>
-          previous?.phase === next.phase && previous.text === next.text && previous.tentative === next.tentative &&
+          previous?.phase === next.phase && previous.levels === next.levels && previous.text === next.text && previous.tentative === next.tentative &&
             previous.notice === next.notice && previous.error === next.error && previous.canRetry === next.canRetry
             ? previous : next
         )
@@ -198,6 +215,8 @@ export function DictationButton({ input, onChange, onSend, disabled, standing = 
     }
   }
   const recording = state?.phase === 'recording'
+  const levels = recording && state.levels?.length ? state.levels : null
+  const spoken = state && (state.text || state.tentative) ? [state.text, state.tentative].join(' ') : ''
   return (
     <Popover.Root open={state != null}>
       <Popover.Trigger type="button" className="review-dictate" aria-label="Dictate"
@@ -225,11 +244,12 @@ export function DictationButton({ input, onChange, onSend, disabled, standing = 
             }}>
             {state && <>
               <button type="button" aria-label="Discard dictation" onClick={discard}><X size={15} /></button>
-              <span role={state.error ? 'alert' : 'status'}>
+              <span role={state.error ? 'alert' : 'status'}
+                className={!levels ? undefined : state.notice || spoken ? 'review-voice-text' : 'sr-only'}>
                 {state.error || state.notice || (state.phase === 'finishing' ? 'Transcribing…' :
-                  (state.text || state.tentative) ? [state.text, state.tentative].join(' ') :
-                    recording ? 'Listening…' : 'Opening microphone…')}
+                  spoken || (recording ? 'Listening…' : 'Opening microphone…'))}
               </span>
+              {levels && <DictationLevels levels={levels} />}
               {state.canRetry ? (
                 <button type="button" aria-label="Transcribe again" onClick={() => { sendFrom.current = undefined; session.current?.retry() }}><RotateCcw size={15} /></button>
               ) : state.phase !== 'failed' && (

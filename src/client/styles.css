@@ -4471,6 +4471,7 @@ body.resizing-panels * {
 
 .review-voice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   width: min(320px, calc(100vw - 24px), var(--available-width));
@@ -4487,6 +4488,35 @@ body.resizing-panels * {
   max-height: min(140px, 25vh);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+
+/* Above the waveform and the buttons. */
+.review-voice .review-voice-text {
+  flex: 0 0 100%;
+  order: -1;
+}
+
+.review-voice-levels {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, transparent, #000 60%);
+}
+
+.review-voice-levels > div {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  height: 100%;
+}
+
+.review-voice-levels i {
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 60%, transparent);
 }
 
 button.review-dictate[type='button'], .review-voice button {
