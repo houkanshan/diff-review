@@ -104,6 +104,7 @@ interface PiReviewRunRow {
   pi_session_path: string | null
   backend: PiReviewRun['backend']
   monitor_session_id: string | null
+  worktree_head: string | null
   state: PiReviewRun['state']
   active_pid: number | null
   keep: number
@@ -203,6 +204,7 @@ export class ReviewStore {
         pi_session_path TEXT,
         backend TEXT NOT NULL DEFAULT 'rpc',
         monitor_session_id TEXT,
+        worktree_head TEXT,
         state TEXT NOT NULL CHECK(state IN (
           'creating', 'running', 'completed', 'failed', 'interrupted',
           'cleaning', 'cleanup-blocked', 'cleaned'
@@ -563,6 +565,7 @@ export class ReviewStore {
         | 'piSessionPath'
         | 'backend'
         | 'monitorSessionId'
+        | 'worktreeHead'
         | 'state'
         | 'activePid'
         | 'keep'
@@ -584,6 +587,7 @@ export class ReviewStore {
     add('piSessionPath', 'pi_session_path', patch.piSessionPath ?? null)
     if (patch.backend != null) add('backend', 'backend', patch.backend)
     add('monitorSessionId', 'monitor_session_id', patch.monitorSessionId ?? null)
+    add('worktreeHead', 'worktree_head', patch.worktreeHead ?? null)
     add('state', 'state', patch.state ?? null)
     add('activePid', 'active_pid', patch.activePid ?? null)
     add('keep', 'keep', patch.keep == null ? null : Number(patch.keep))
@@ -1048,6 +1052,9 @@ export class ReviewStore {
     if (!columns.some((column) => column.name === 'monitor_session_id')) {
       this.database.exec('ALTER TABLE pi_review_runs ADD COLUMN monitor_session_id TEXT')
     }
+    if (!columns.some((column) => column.name === 'worktree_head')) {
+      this.database.exec('ALTER TABLE pi_review_runs ADD COLUMN worktree_head TEXT')
+    }
   }
 
   private migrateSessionsTable(): void {
@@ -1330,6 +1337,7 @@ function piReviewRunFromRow(row: PiReviewRunRow): PiReviewRun {
     piSessionPath: row.pi_session_path,
     backend: row.backend,
     monitorSessionId: row.monitor_session_id,
+    worktreeHead: row.worktree_head,
     state: row.state,
     activePid: row.active_pid,
     keep: row.keep === 1,

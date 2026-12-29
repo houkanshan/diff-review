@@ -405,13 +405,20 @@ export class PiReviewRunner {
       // Someone may be using this session in Monitor, so ask instead of trusting the last event.
       const activity = id == null ? null : await this.monitorChats.activity(id)
       if (id != null) this.monitorReviews.set(id, sessionId)
-      if (id != null && activity?.busy) {
+      if (id != null && activity == null && previous?.state !== 'cleaned') {
+        throw new AppError(
+          'PI_MONITOR_NOT_FOUND',
+          `Pi Session Monitor at ${this.monitorConfig.url} does not have this chat's session. Check that PI_MONITOR_URL names the Monitor that started it.`,
+          409,
+        )
+      }
+      if (id != null && activity?.sessionBusy) {
         if (explain) throw new AppError('PI_CHAT_BUSY', 'Explain is unavailable while Pi is working', 409)
         await this.monitorChats.send(id, message, true)
         return await this.openChat(sessionId)
       }
 
-      const run = await this.ensureRun(sessionId, session.repositoryRoot, headOid)
+      const run = await this.ensureRun(sessionId, session.repositoryRoot, headOid, activity?.busy)
       const revision = `${baseOid}..${headOid}`
       if (id == null || activity == null) {
         const details = await this.loadPullRequest(session.repositoryRoot, pullRequestNumber).catch(() => null)
@@ -441,8 +448,10 @@ export class PiReviewRunner {
       this.finishMonitorRun(run.id, null)
     } catch (error) {
       const run = this.store.latestPiReviewRunForChat(sessionId)
-      // A run without a session never started; report why until the next attempt.
-      if (run?.backend === 'monitor' && run.monitorSessionId == null) this.finishMonitorRun(run.id, errorMessage(error))
+      // The first message did not get through; report why until the next attempt.
+      if (run?.backend === 'monitor' && (run.monitorSessionId == null || this.activeRuns.has(run.id))) {
+        this.finishMonitorRun(run.id, errorMessage(error))
+      }
       throw error
     } finally {
       this.startingChats.delete(chatKey)
@@ -555,6 +564,7 @@ export class PiReviewRunner {
     sessionId: string,
     repositoryRoot: string,
     headOid: string,
+    worktreeBusy = false,
   ): Promise<PiReviewRun> {
     const current = this.getStatus(sessionId)
     if (
@@ -571,8 +581,9 @@ export class PiReviewRunner {
         await runProcess('git', ['worktree', 'add', '--detach', '--force', current.worktreePath, headOid], {
           cwd: repositoryRoot,
         })
+        this.store.updatePiReviewRun(current.id, { worktreeHead: headOid })
       } else if (current.backend === 'monitor') {
-        await this.moveMonitorWorktree(sessionId, current.worktreePath, headOid)
+        await this.moveMonitorWorktree(current, headOid, worktreeBusy)
       } else {
         const handle = this.rpcFor(sessionId)
         if (handle?.runId !== current.id || handle.overlay?.working !== true) {
@@ -601,7 +612,7 @@ export class PiReviewRunner {
       await runProcess('git', ['worktree', 'add', '--detach', '--force', run.worktreePath, headOid], {
         cwd: repositoryRoot,
       })
-      return this.store.updatePiReviewRun(run.id, { state: 'running' })
+      return this.store.updatePiReviewRun(run.id, { state: 'running', worktreeHead: headOid })
     } catch (error) {
       this.activeRuns.delete(run.id)
       this.store.updatePiReviewRun(run.id, {
@@ -615,12 +626,21 @@ export class PiReviewRunner {
   }
 
   /** People can work in this worktree from Monitor, so unlike `syncWorktreeHead` this discards nothing. */
-  private async moveMonitorWorktree(sessionId: string, worktreePath: string, headOid: string): Promise<void> {
-    const head = (await runProcess('git', ['rev-parse', 'HEAD'], { cwd: worktreePath })).stdout.trim()
-    if (head === headOid) return
-    const reviewed = this.store.chatSessionIds(sessionId).map((id) => this.store.getSession(id).revisionHeadOid)
-    const moved = reviewed.includes(head)
-      && (await runProcess('git', ['checkout', '--detach', headOid], { cwd: worktreePath, allowFailure: true })).exitCode === 0
+  private async moveMonitorWorktree(run: PiReviewRun, headOid: string, busy: boolean): Promise<void> {
+    const { worktreePath } = run
+    const head = await readHead(worktreePath)
+    if (head !== headOid && busy) {
+      throw new AppError(
+        'PI_CHAT_BUSY',
+        "Another Monitor session is working in this chat's worktree. Send again when it finishes.",
+        409,
+      )
+    }
+    const moved = head === headOid || (head === run.worktreeHead && (await runProcess(
+      'git',
+      ['checkout', '--no-overwrite-ignore', '--detach', headOid],
+      { cwd: worktreePath, allowFailure: true },
+    )).exitCode === 0)
     if (!moved) {
       throw new AppError(
         'PI_CHAT_WORKTREE_CHANGED',
@@ -628,6 +648,7 @@ export class PiReviewRunner {
         409,
       )
     }
+    if (run.worktreeHead !== headOid) this.store.updatePiReviewRun(run.id, { worktreeHead: headOid })
   }
 
   private async ensureRpc(
@@ -1018,6 +1039,19 @@ export class PiReviewRunner {
   }
 
   private async cleanup(run: PiReviewRun): Promise<void> {
+    if (run.backend !== 'monitor') return this.removeRun(run)
+    // Keeps a message from reusing the worktree while it is removed.
+    const chatKey = this.chatKey(run.sessionId)
+    if (this.startingChats.has(chatKey)) return
+    this.startingChats.add(chatKey)
+    try {
+      await this.removeRun(run)
+    } finally {
+      this.startingChats.delete(chatKey)
+    }
+  }
+
+  private async removeRun(run: PiReviewRun): Promise<void> {
     if ([...this.rpcs.values()].some((handle) => handle.runId === run.id)) return
     let current = this.store.getPiReviewRun(run.id)
     if (current == null || current.keep) return
@@ -1037,10 +1071,12 @@ export class PiReviewRunner {
           ['status', '--porcelain', '--untracked-files=all'],
           { cwd: current.worktreePath },
         )
-        if (status.stdout.trim() !== '') {
+        const ownCommits = current.worktreeHead != null
+          && await readHead(current.worktreePath) !== current.worktreeHead
+        if (status.stdout.trim() !== '' || ownCommits) {
           this.store.updatePiReviewRun(current.id, {
             state: 'cleanup-blocked',
-            error: 'Automatic cleanup is blocked because the worktree contains local or untracked files.',
+            error: `Automatic cleanup is blocked because the worktree contains ${ownCommits ? 'its own commits' : 'local or untracked files'}.`,
           })
           this.onUpdate(current.sessionId)
           return
@@ -1238,6 +1274,10 @@ function findPiSessionPath(run: Pick<PiReviewRun, 'piSessionDir' | 'piSessionId'
   } catch {
     return null
   }
+}
+
+async function readHead(worktreePath: string): Promise<string> {
+  return (await runProcess('git', ['rev-parse', 'HEAD'], { cwd: worktreePath })).stdout.trim()
 }
 
 async function syncWorktreeHead(worktreePath: string, headOid: string): Promise<void> {

@@ -26,7 +26,6 @@ interface MonitorSession {
   model: { provider: string; id: string } | null
   thinkingLevel: string | null
   transcriptRevision: string | null
-  lastActivityAt: string | null
   state?: { isIdle?: boolean } | null
 }
 
@@ -52,11 +51,18 @@ interface Chat {
   live: LiveText | null
   overlay: PiChatOverlay | null
   /** Steers sent from here that the transcript does not show yet, with its newest entry when sent. */
-  queued: Array<{ text: string; after: number }>
+  queued: Array<{ key: string; text: string; after: number }>
   error: string | null
   refreshing: Promise<void> | null
   stale: boolean
   timer: NodeJS.Timeout | null
+}
+
+export interface MonitorActivity {
+  sessionBusy: boolean
+  /** Whether any session in the same directory works, such as a fork made in Monitor. */
+  busy: boolean
+  lastActivityAt: string | null
 }
 
 export interface MonitorChatView {
@@ -122,6 +128,10 @@ export class MonitorChats {
         403,
       )
     })
+    // This route arrived together with `tools`; without it Monitor ignored the limit.
+    if (await this.activity(session.id) == null) {
+      throw new AppError('PI_CHAT_REJECTED', 'This Pi Session Monitor is too old to run review chats. Update it, then send again.', 409)
+    }
     return session.id
   }
 
@@ -155,11 +165,10 @@ export class MonitorChats {
     return this.models.models
   }
 
-  /** Current activity, or null when Monitor has no such session. */
-  async activity(id: string): Promise<{ busy: boolean; lastActivityAt: string | null } | null> {
+  /** Current use of the session and its worktree, or null when Monitor has no such session. */
+  async activity(id: string): Promise<MonitorActivity | null> {
     try {
-      const { session } = await this.client.request<{ session: MonitorSession }>('GET', route(id))
-      return { busy: isBusy(session), lastActivityAt: session.lastActivityAt }
+      return await this.client.request<MonitorActivity>('GET', `${route(id)}/directory-activity`)
     } catch (error) {
       if (error instanceof AppError && error.code === 'PI_MONITOR_NOT_FOUND') return null
       throw error
@@ -168,7 +177,7 @@ export class MonitorChats {
 
   async send(id: string, message: string, steer: boolean): Promise<void> {
     const chat = this.track(id)
-    const steered = { text: message, after: Number(chat.messages.at(-1)?.id ?? 0) }
+    const steered = { key: randomUUID(), text: message, after: Number(chat.messages.at(-1)?.id ?? 0) }
     if (steer) {
       chat.queued.push(steered)
       this.publish(chat)
@@ -180,7 +189,7 @@ export class MonitorChats {
         mode: steer ? 'steer' : 'prompt',
       })
     } catch (error) {
-      chat.queued = chat.queued.filter((item) => item !== steered)
+      chat.queued = chat.queued.filter((item) => item.key !== steered.key)
       this.publish(chat)
       throw error
     }
@@ -279,7 +288,9 @@ export class MonitorChats {
         throw error
       }
       if (isBusy(chat.session)) this.scheduleRefresh(chat, BUSY_POLL_MS)
-      else chat.live = null
+      else if (chat.live === live) chat.live = null
+      // A run began while this was read.
+      else chat.stale = true
       this.publish(chat)
     }
   }
@@ -348,9 +359,7 @@ export class MonitorChats {
   private buildOverlay(chat: Chat): PiChatOverlay | null {
     const busy = isBusy(chat.session)
     const turns = projectMonitorTurns(chat.messages)
-    chat.queued = busy
-      ? chat.queued.filter(({ text, after }) => !turns.some((turn) => Number(turn.id) > after && turn.userText === text))
-      : []
+    chat.queued = busy ? withoutDelivered(chat.queued, turns) : []
     if (!busy) {
       // Keep the finished turn on screen until the reader has loaded its stored copy.
       if (chat.overlay == null || !chat.overlay.working) return chat.overlay
@@ -406,6 +415,20 @@ export class MonitorChats {
       },
     }
   }
+}
+
+/** Each delivered turn settles one queued steer, so repeating a message keeps both. */
+function withoutDelivered(queued: Chat['queued'], turns: readonly MonitorTurn[]): Chat['queued'] {
+  let remaining = queued
+  for (const turn of turns) {
+    const id = Number(turn.id)
+    const match = remaining.find(({ text, after }) => id > after && text === turn.userText)
+    if (match == null) continue
+    remaining = remaining
+      .filter((item) => item !== match)
+      .map((item) => (item.text === match.text ? { ...item, after: Math.max(item.after, id) } : item))
+  }
+  return remaining
 }
 
 function liveTurnIndex(turns: readonly MonitorTurn[]): number {

@@ -567,6 +567,8 @@ export interface PiReviewRun {
   /** Runs this chat: a Pi process of this daemon, or a Durable session in Pi Session Monitor. */
   backend: 'rpc' | 'monitor'
   monitorSessionId: string | null
+  /** Commit this daemon last checked out in a Monitor chat's worktree. */
+  worktreeHead: string | null
   /** Where a browser opens that session. */
   monitorUrl?: string
   state: PiReviewRunState

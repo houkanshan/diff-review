@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -28,6 +28,10 @@ class FakeMonitor {
   readonly streams = new Set<ServerResponse>()
   messages: MonitorMessage[] = []
   busy = false
+  forkBusy = false
+  rejectMessages = false
+  /** Holds transcript reads until released. */
+  gate: Promise<void> | null = null
   revision = 1
   sessions = new Set<string>()
   lastActivityAt = new Date().toISOString()
@@ -61,9 +65,13 @@ class FakeMonitor {
       this.sessions.add(id)
       return send(201, { session: this.session(id) })
     }
-    const [, id = '', action] = /^\/api\/sessions\/([^/]+)(?:\/(\w+))?$/.exec(url.pathname) ?? []
+    const [, id = '', action] = /^\/api\/sessions\/([^/]+)(?:\/([\w-]+))?$/.exec(url.pathname) ?? []
     if (!this.sessions.has(id)) return send(404, { error: 'Not found' })
+    if (action === 'directory-activity') {
+      return send(200, { sessionBusy: this.busy, busy: this.busy || this.forkBusy, lastActivityAt: this.lastActivityAt })
+    }
     if (action === 'messages' && request.method === 'POST') {
+      if (this.rejectMessages) return send(409, { error: 'Not now' })
       if (this.busy) return send(202, { ok: true })
       this.messages.push(message(this.nextId(), 'user', body.message))
       this.busy = true
@@ -76,10 +84,12 @@ class FakeMonitor {
       const all = this.messages.filter((item) => Number(item.id) < before)
       const users = all.filter((item) => item.role === 'user')
       const start = users.length > limit ? all.indexOf(users.at(-limit)!) : 0
-      return send(200, {
+      const page = {
         session: this.session(id), messages: all.slice(start),
         page: { nextBeforeId: start > 0 ? all[start]!.id : null },
-      })
+      }
+      await this.gate
+      return send(200, page)
     }
     if (action === 'model') {
       this.model = { provider: body.provider, id: body.modelId }
@@ -127,7 +137,7 @@ class FakeMonitor {
   private session(id: string) {
     return {
       id, model: this.model, thinkingLevel: this.thinkingLevel, transcriptRevision: String(this.revision),
-      lastActivityAt: this.lastActivityAt, state: { isIdle: !this.busy },
+      state: { isIdle: !this.busy },
     }
   }
 }
@@ -250,6 +260,43 @@ describe('Monitor chats', () => {
     expect((await runner.openChat(review.id)).turns.map((turn) => turn.userText)).toEqual(['Work'])
   })
 
+  test('keeps each of two identical steers until it is delivered', async () => {
+    const review = createReview(heads[0])
+    await runner.send(review.id, 'Work')
+    await runner.send(review.id, 'continue')
+    expect((await runner.send(review.id, 'continue')).overlay?.queued).toEqual(['continue', 'continue'])
+    await vi.waitFor(() => expect(monitor.streams.size).toBe(1))
+    monitor.change(() => { monitor.messages.push(message(monitor.nextId(), 'user', 'continue')) })
+    await vi.waitFor(() => expect(overlays.at(-1)).toMatchObject({ userText: 'continue', queued: ['continue'] }))
+    monitor.change(() => { monitor.messages.push(message(monitor.nextId(), 'user', 'continue')) })
+    await vi.waitFor(() => expect(overlays.at(-1)?.queued).toEqual([]))
+  })
+
+  test('an idle page read before a run started does not drop its streamed text', async () => {
+    const review = createReview(heads[0])
+    await runner.send(review.id, 'Work')
+    await vi.waitFor(() => expect(monitor.streams.size).toBe(1))
+    monitor.settle('Done')
+    await vi.waitFor(async () => expect((await runner.openChat(review.id)).busy).toBe(false))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    let release = () => undefined as void
+    monitor.gate = new Promise((resolve) => { release = resolve })
+    const reads = monitor.calls.length
+    monitor.emit('assistant_stream', { sessionId: 'durable_store_1', kind: 'persisted' })
+    await vi.waitFor(() => expect(monitor.calls.length).toBeGreaterThan(reads))
+    monitor.messages.push(message(monitor.nextId(), 'user', 'Next'))
+    monitor.busy = true
+    monitor.revision += 1
+    monitor.emit('assistant_stream', {
+      sessionId: 'durable_store_1', overlayId: 'durable:1:2', kind: 'replace', blocks: [{ blockType: 'text', text: 'Early' }],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    monitor.gate = null
+    release()
+    await vi.waitFor(() => expect(overlays.at(-1)).toMatchObject({ userText: 'Next', assistantText: 'Early', working: true }))
+  })
+
   test('changes the model in the Monitor session', async () => {
     const review = createReview(heads[0])
     await runner.send(review.id, 'Work')
@@ -279,6 +326,61 @@ describe('Monitor chats', () => {
     await expect(runner.send(first.id, 'Back')).rejects.toMatchObject({ code: 'PI_CHAT_WORKTREE_CHANGED' })
     expect(git(worktreePath, 'log', '-1', '--format=%s')).toBe('committed in Monitor')
     expect(monitor.bodies('POST', '/messages')).toHaveLength(sent)
+  })
+
+  test('does not move a worktree under a fork, or over a file Git ignores', async () => {
+    const first = createReview(heads[0])
+    writeFileSync(path.join(repository, 'local.txt'), 'tracked\n')
+    git(repository, 'add', '.')
+    git(repository, 'commit', '-qm', 'track local.txt')
+    const second = createReview(git(repository, 'rev-parse', 'HEAD'))
+    await runner.send(first.id, 'Work')
+    monitor.settle('Done')
+    const { worktreePath } = run(first.id)
+
+    monitor.forkBusy = true
+    await expect(runner.send(second.id, 'Next')).rejects.toMatchObject({ code: 'PI_CHAT_BUSY' })
+    expect(git(worktreePath, 'rev-parse', 'HEAD')).toBe(heads[0])
+    monitor.forkBusy = false
+
+    writeFileSync(path.join(repository, '.git/info/exclude'), 'local.txt\n')
+    writeFileSync(path.join(worktreePath, 'local.txt'), 'mine\n')
+    await expect(runner.send(second.id, 'Next')).rejects.toMatchObject({ code: 'PI_CHAT_WORKTREE_CHANGED' })
+    expect(readFileSync(path.join(worktreePath, 'local.txt'), 'utf8')).toBe('mine\n')
+  })
+
+  test('cleanup keeps commits made in Monitor', async () => {
+    const review = createReview(heads[0])
+    await runner.send(review.id, 'Work')
+    monitor.settle('Done')
+    const { id, worktreePath } = run(review.id)
+    writeFileSync(path.join(worktreePath, 'file.txt'), 'mine\n')
+    git(worktreePath, 'commit', '-qam', 'mine')
+    monitor.lastActivityAt = new Date(0).toISOString()
+    store.updatePiReviewRun(id, { cleanupEligibleAt: '1970-01-01T00:00:00.000Z' })
+    await runner.reconcileAndCleanup()
+    expect(existsSync(worktreePath)).toBe(true)
+    expect(run(review.id)).toMatchObject({ state: 'cleanup-blocked', error: expect.stringContaining('its own commits') })
+  })
+
+  test('a rejected first message keeps the session for the retry', async () => {
+    const review = createReview(heads[0])
+    monitor.rejectMessages = true
+    await expect(runner.send(review.id, 'Work')).rejects.toThrow('Not now')
+    expect(run(review.id)).toMatchObject({ state: 'failed', monitorSessionId: 'durable_store_1' })
+    monitor.rejectMessages = false
+    await runner.send(review.id, 'Work')
+    expect(run(review.id)).toMatchObject({ state: 'completed', error: null })
+    expect(monitor.bodies('POST', '/start')).toHaveLength(1)
+  })
+
+  test('another Monitor does not replace the chat with a new session', async () => {
+    const review = createReview(heads[0])
+    await runner.send(review.id, 'Work')
+    monitor.sessions.clear()
+    await expect(runner.send(review.id, 'Again')).rejects.toMatchObject({ code: 'PI_MONITOR_NOT_FOUND' })
+    expect(run(review.id).monitorSessionId).toBe('durable_store_1')
+    expect(monitor.bodies('POST', '/start')).toHaveLength(1)
   })
 
   test('keeps a worktree Monitor still uses, and restores a removed one', async () => {
