@@ -24,6 +24,9 @@ function setupHelp(info?: DictationStatus) {
   }
 }
 
+/** Focusing a text field on these devices opens the on-screen keyboard, and only during a tap. */
+const touchKeyboard = () => window.matchMedia('(pointer: coarse)').matches
+
 export function DictationButton({ input, onChange, onSend, disabled }: {
   input: RefObject<HTMLTextAreaElement | null>
   onChange(value: string): void
@@ -49,7 +52,19 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
   const phase = useRef<VoiceState['phase']>('starting')
   const held = useRef<AbortController | null>(null)
   const sendFrom = useRef<string | undefined>(undefined)
-  useLayoutEffect(() => { actions.current = { onChange, onSend } })
+  const resume = useRef<{ value: string; caret: number } | true | undefined>(undefined)
+  useLayoutEffect(() => {
+    actions.current = { onChange, onSend }
+    // Typing continues in the field once the text is committed; a frame callback can run before that.
+    const next = resume.current
+    resume.current = undefined
+    const field = input.current
+    if (!next || !field || (next !== true && field.value !== next.value)) return
+    const active = (field.getRootNode() as Document | ShadowRoot).activeElement
+    if (active !== field && (touchKeyboard() || active?.matches('input, textarea, select, [contenteditable]'))) return
+    field.focus({ preventScroll: true })
+    if (next !== true) field.setSelectionRange(next.caret, next.caret)
+  })
   useEffect(() => () => {
     held.current?.abort()
     session.current?.close()
@@ -111,6 +126,7 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
     sendFrom.current = undefined
     session.current?.close()
     session.current = null
+    resume.current = true
     setState(null)
   }
   const finish = (send: boolean) => {
@@ -152,15 +168,12 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
       if (!field || field.disabled || field.readOnly || !spoken.trim()) return
       const { text: value, caret } = insertDictation(field.value, field.selectionStart, spoken)
       if (send && actions.current.onSend) {
+        resume.current = undefined
         actions.current.onSend(value)
         return
       }
+      resume.current = { value, caret }
       actions.current.onChange(value)
-      requestAnimationFrame(() => {
-        if (session.current || input.current !== field || field.value !== value) return
-        if (!window.matchMedia('(max-width: 767px)').matches) field.focus({ preventScroll: true })
-        field.setSelectionRange(caret, caret)
-      })
     }
     try {
       session.current = start(next => {
@@ -213,7 +226,11 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
                 <button type="button" aria-label="Transcribe again" onClick={() => { sendFrom.current = undefined; session.current?.retry() }}><RotateCcw size={15} /></button>
               ) : state.phase !== 'failed' && (
                 <>
-                  <button type="button" aria-label="Insert dictation" title="Insert without sending" disabled={!recording} onClick={() => finish(false)}><Check size={15} /></button>
+                  <button type="button" aria-label="Insert dictation" title="Insert without sending" disabled={!recording} onClick={() => {
+                    // The transcript arrives after the tap, too late to open the keyboard.
+                    if (touchKeyboard()) input.current?.focus({ preventScroll: true })
+                    finish(false)
+                  }}><Check size={15} /></button>
                   {onSend && <button type="button" aria-label="Send dictation" title="Send" disabled={!recording || disabled} onClick={() => finish(true)}><ArrowUp size={15} /></button>}
                 </>
               )}
