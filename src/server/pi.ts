@@ -405,7 +405,8 @@ export class PiReviewRunner {
       // Someone may be using this session in Monitor, so ask instead of trusting the last event.
       const activity = id == null ? null : await this.monitorChats.activity(id)
       if (id != null) this.monitorReviews.set(id, sessionId)
-      if (id != null && activity == null && previous?.state !== 'cleaned') {
+      // A 404 can also mean another Monitor or one without its Durable store, so never replace the chat.
+      if (id != null && activity == null) {
         throw new AppError(
           'PI_MONITOR_NOT_FOUND',
           `Pi Session Monitor at ${this.monitorConfig.url} does not have this chat's session. Check that PI_MONITOR_URL names the Monitor that started it.`,
@@ -420,7 +421,7 @@ export class PiReviewRunner {
 
       const run = await this.ensureRun(sessionId, session.repositoryRoot, headOid, activity?.busy)
       const revision = `${baseOid}..${headOid}`
-      if (id == null || activity == null) {
+      if (id == null) {
         const details = await this.loadPullRequest(session.repositoryRoot, pullRequestNumber).catch(() => null)
         id = await this.monitorChats.create({
           cwd: run.worktreePath,
@@ -490,8 +491,7 @@ export class PiReviewRunner {
     } catch {
       return false
     }
-    if (activity == null) return true
-    if (activity.busy) return false
+    if (activity == null || activity.busy) return false
     const deadline = retentionDeadline(Date.parse(activity.lastActivityAt ?? '') || 0)
     if (Date.parse(deadline) <= Date.now()) return true
     this.store.updatePiReviewRun(run.id, { cleanupEligibleAt: deadline })
@@ -1071,7 +1071,7 @@ export class PiReviewRunner {
           ['status', '--porcelain', '--untracked-files=all'],
           { cwd: current.worktreePath },
         )
-        const ownCommits = current.worktreeHead != null
+        const ownCommits = current.backend === 'monitor' && current.worktreeHead != null
           && await readHead(current.worktreePath) !== current.worktreeHead
         if (status.stdout.trim() !== '' || ownCommits) {
           this.store.updatePiReviewRun(current.id, {

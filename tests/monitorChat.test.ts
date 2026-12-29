@@ -297,6 +297,28 @@ describe('Monitor chats', () => {
     await vi.waitFor(() => expect(overlays.at(-1)).toMatchObject({ userText: 'Next', assistantText: 'Early', working: true }))
   })
 
+  test('pages never separate a turn from its answer after a quick reply', async () => {
+    const review = createReview(heads[0])
+    await runner.send(review.id, 'Work')
+    monitor.messages.push(
+      message(2, 'assistant', 'Looking'),
+      message(3, 'user', 'How long?', { customType: 'quick-reply', quickReply: { text: 'A minute' } }),
+      message(4, 'assistant', 'Finished'),
+      message(5, 'user', 'Next'),
+    )
+    monitor.settle('Later')
+    const work = [['Work', 'Looking\nFinished'], ['How long?', 'A minute']]
+    const shape = (page: { turns: Array<{ userText: string; assistantText: string }> }) => (
+      page.turns.map((turn) => [turn.userText, turn.assistantText]))
+    await vi.waitFor(async () => expect(shape(await runner.openChat(review.id))).toEqual([...work, ['Next', 'Later']]))
+    // Newest page cut at the quick reply, then an older page Monitor cuts there.
+    expect(await runner.openChat(review.id, null, 2)).toMatchObject({ nextBefore: null, turns: [{ userText: 'Work' }, {}, {}] })
+    const newest = await runner.openChat(review.id, null, 1)
+    expect(shape(newest)).toEqual([['Next', 'Later']])
+    const older = await runner.openChat(review.id, newest.nextBefore, 1)
+    expect([shape(older), older.nextBefore]).toEqual([work, null])
+  })
+
   test('changes the model in the Monitor session', async () => {
     const review = createReview(heads[0])
     await runner.send(review.id, 'Work')
@@ -377,7 +399,13 @@ describe('Monitor chats', () => {
   test('another Monitor does not replace the chat with a new session', async () => {
     const review = createReview(heads[0])
     await runner.send(review.id, 'Work')
+    const { id, worktreePath } = run(review.id)
     monitor.sessions.clear()
+    await expect(runner.send(review.id, 'Again')).rejects.toMatchObject({ code: 'PI_MONITOR_NOT_FOUND' })
+    store.updatePiReviewRun(id, { cleanupEligibleAt: '1970-01-01T00:00:00.000Z' })
+    await runner.reconcileAndCleanup()
+    expect(existsSync(worktreePath)).toBe(true)
+    store.updatePiReviewRun(id, { state: 'cleaned' })
     await expect(runner.send(review.id, 'Again')).rejects.toMatchObject({ code: 'PI_MONITOR_NOT_FOUND' })
     expect(run(review.id).monitorSessionId).toBe('durable_store_1')
     expect(monitor.bodies('POST', '/start')).toHaveLength(1)

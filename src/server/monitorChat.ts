@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
-import { pagePiChatTurns, PI_CHAT_PAGE_SIZE } from '../shared/piChat.js'
+import { PI_CHAT_PAGE_SIZE } from '../shared/piChat.js'
 import {
   joinLines,
   mergeMonitorMessages,
@@ -261,10 +261,19 @@ export class MonitorChats {
     return chat
   }
 
-  private read(id: string, limit: number, before?: string): Promise<MessagesResponse> {
+  private async read(id: string, limit: number, before?: string): Promise<MessagesResponse> {
     const query = new URLSearchParams({ group: 'turn', limit: String(limit) })
     if (before != null) query.set('before', before)
-    return this.client.request('GET', `${route(id)}/messages?${query}`)
+    const page = await this.client.request<MessagesResponse>('GET', `${route(id)}/messages?${query}`)
+    // Monitor can start a page at a quick reply, whose surrounding turn then lacks its start.
+    while (page.messages[0]?.quickReply != null && page.page.nextBeforeId != null) {
+      query.set('before', page.page.nextBeforeId)
+      const older = await this.client.request<MessagesResponse>('GET', `${route(id)}/messages?${query}`)
+      if (older.messages.length === 0) break
+      page.messages.unshift(...older.messages)
+      page.page = older.page
+    }
+    return page
   }
 
   private async load(chat: Chat): Promise<void> {
@@ -394,16 +403,19 @@ export class MonitorChats {
     }
   }
 
-  private view(chat: Chat, limit?: number): MonitorChatView {
+  private view(chat: Chat, limit = PI_CHAT_PAGE_SIZE): MonitorChatView {
     const busy = isBusy(chat.session)
     const all = projectMonitorTurns(chat.messages)
     const index = busy ? liveTurnIndex(all) : -1
     // The overlay shows the live turn and what follows; a stored partial copy would hide it.
-    const page = pagePiChatTurns(index < 0 ? all : all.slice(0, index), null, limit)
+    const settled = index < 0 ? all : all.slice(0, index)
+    let start = Math.max(0, settled.length - Math.max(1, Math.floor(limit)))
+    // Entries of a turn continue after an aside, so a page cannot begin between them.
+    while (start > 0 && settled[start]?.aside) start -= 1
     const model = chat.session?.model
     return {
-      turns: page.turns.map((turn) => publicTurn(turn as MonitorTurn)),
-      nextBefore: page.nextBefore ?? chat.nextBefore,
+      turns: settled.slice(start).map(publicTurn),
+      nextBefore: start > 0 ? settled[start]!.id : chat.nextBefore,
       transcriptRevision: this.revision(chat.id),
       overlay: chat.overlay,
       busy,

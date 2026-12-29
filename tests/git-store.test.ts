@@ -1158,6 +1158,13 @@ describe('local review storage', () => {
       expect(spawned).toContain('Pull request: #42\nReviewed revision:')
       expect(spawned).not.toContain('<pr-description>')
       expect(spawned).toContain('--session')
+      runner.close()
+      store.updatePiReviewRun(status.id, {
+        state: 'completed', activePid: null, cleanupEligibleAt: '1970-01-01T00:00:00.000Z',
+      })
+      await runner.reconcileAndCleanup()
+      expect(store.getPiReviewRun(status.id)).toMatchObject({ state: 'cleaned', error: null })
+      expect(existsSync(status.worktreePath)).toBe(false)
     } finally {
       runner.close()
       process.env.PATH = originalPath

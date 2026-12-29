@@ -140,6 +140,7 @@ Monitor must run on the same machine with Durable enabled (`PI_MONITOR_DURABLE_D
 - Each new chat is a Durable session named `Review #<number>: <title>`. Messages sent in either app appear in both; the drawer links to the session.
 - A chat stays with the backend it started on. Existing Pi chats keep working in Diff Review and stay read-only in Monitor.
 - When Monitor is not running, sending fails with an explanation. Diff Review does not start a separate Pi chat instead.
+- When Monitor answers but does not have a chat's session, for example because `PI_MONITOR_URL` names another instance, sending fails too, and the worktree is kept. Diff Review never replaces the session with a new one.
 - The session has the `read` and `bash` tools. This avoids accidental edits; it is not a sandbox, because `bash` can write files.
 - Following a new pull request revision moves the worktree only when that discards nothing. Otherwise sending asks you to save or discard the changes first.
 - The worktree is removed 14 days after the last activity in either app. Monitor keeps the conversation, and the next message from Diff Review restores the worktree.
