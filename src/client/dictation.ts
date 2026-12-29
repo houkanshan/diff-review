@@ -59,7 +59,11 @@ export const recordLocally: StartDictation = (update, insert) => {
     }
     const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type))
     if (!mimeType) return fail('No supported microphone format in this browser.')
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const stream = await navigator.mediaDevices.getUserMedia({
+      // Unprocessed speech. In Chrome, echo cancellation interrupts the browser's own playback at both ends of a
+      // recording, and the processing can remove speech while music plays.
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    })
     if (signal.aborted) {
       stream.getTracks().forEach(track => track.stop())
       return
