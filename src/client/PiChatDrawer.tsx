@@ -565,16 +565,25 @@ function PiChatRunInfo({ run }: { run: PiReviewRun }) {
             )}
           </dd>
         </div>
-        <div>
-          <dt>Resume</dt>
-          <dd>
-            {resume == null ? (
-              cleaned ? 'Removed' : 'Saving…'
-            ) : (
-              <CopyableValue value={resume} label="Copy resume command" />
-            )}
-          </dd>
-        </div>
+        {run.monitorUrl != null ? (
+          <div>
+            <dt>Session</dt>
+            <dd>
+              <a href={run.monitorUrl} target="_blank" rel="noreferrer">Open in Pi Session Monitor</a>
+            </dd>
+          </div>
+        ) : run.backend === 'rpc' && (
+          <div>
+            <dt>Resume</dt>
+            <dd>
+              {resume == null ? (
+                cleaned ? 'Removed' : 'Saving…'
+              ) : (
+                <CopyableValue value={resume} label="Copy resume command" />
+              )}
+            </dd>
+          </div>
+        )}
       </dl>
     </div>
   )

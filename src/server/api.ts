@@ -45,7 +45,6 @@ import {
 } from '../shared/types.js'
 import { annotationPosition } from '../shared/annotationPosition.js'
 import { parsePiChatModelChoice } from '../shared/piChatModel.js'
-import { listPiChatModels } from './piChatModel.js'
 import { pullRequestAllowsReviewEvent } from '../shared/pull-request.js'
 import {
   reusablePullRequestSession,
@@ -502,7 +501,7 @@ export class ApiHandler {
 
     if (method === 'PUT' && piChatModelMatch != null) {
       sendJson(response, 200, {
-        model: this.piReviews.setChatModel(
+        model: await this.piReviews.changeChatModel(
           piChatModelMatch[1] ?? '',
           parsePiChatModelSettings(await readJson(request)),
         ),
@@ -514,11 +513,10 @@ export class ApiHandler {
       const before = url.searchParams.get('before')
       const limitValue = url.searchParams.get('limit')
       const limit = limitValue == null ? undefined : Number(limitValue)
-      await listPiChatModels()
       sendJson(
         response,
         200,
-        this.piReviews.getChat(
+        await this.piReviews.openChat(
           piChatMatch[1] ?? '',
           before,
           limit != null && Number.isFinite(limit) ? limit : undefined,

@@ -121,6 +121,30 @@ Diff comments default to local annotations stored in `~/.diff-review/reviews.db`
 
 **Chat** on a pull request opens a drawer over the review. The model list comes from `pi --list-models`, filtered to gpt-5.6 and gpt-6. Pick a model in the drawer; that chat keeps it across refresh and follow-ups, and a later change switches only that chat. Diff Review passes `--model` / `--thinking` to that Pi process only and reasserts the same model over RPC before each prompt — it does not change Pi's default. The first message creates a detached PR worktree and a Pi RPC session under `~/.diff-review/worktrees` and `~/.diff-review/pi-sessions` (or `DIFF_REVIEW_DATA_DIR`). Pi starts with a short summary of the pull request — title, link, author, branches, the reviewed revision and its description — so questions can refer to the PR without restating it. Follow-ups reuse that session. Saved runs remain available for 14 days after their last use. The daemon checks for expired runs at startup and every six hours. Automatic cleanup skips the live Pi process and worktrees with modified or untracked files; annotations remain in Diff Review after the worktree and Pi session are removed.
 
+### Run chats in Pi Session Monitor
+
+By default Diff Review runs Pi itself and needs nothing else. To read and continue the same chats in [Pi Session Monitor](https://github.com/houkanshan/pi-session-monitor), set these in `~/.diff-review/.env` and restart the daemon:
+
+```dotenv
+DIFF_REVIEW_CHAT_BACKEND=monitor
+# Optional; this is the default.
+PI_MONITOR_URL=http://127.0.0.1:4899
+# Monitor's token. DIFF_REVIEW_TOKEN is used when this is not set.
+PI_MONITOR_TOKEN=<Monitor token>
+# Optional: the Monitor address browsers open, when it differs from PI_MONITOR_URL.
+PI_MONITOR_PUBLIC_ORIGIN=https://monitor-host.example.ts.net
+```
+
+Monitor must run on the same machine with Durable enabled (`PI_MONITOR_DURABLE_DIR`), and `~/.diff-review/worktrees` must be in its `PI_MONITOR_ALLOWED_ROOTS`. Setting that variable replaces Monitor's default roots, so list those too.
+
+- Each new chat is a Durable session named `Review #<number>: <title>`. Messages sent in either app appear in both; the drawer links to the session.
+- A chat stays with the backend it started on. Existing Pi chats keep working in Diff Review and stay read-only in Monitor.
+- When Monitor is not running, sending fails with an explanation. Diff Review does not start a separate Pi chat instead.
+- The session has the `read` and `bash` tools. This avoids accidental edits; it is not a sandbox, because `bash` can write files.
+- Following a new pull request revision moves the worktree only when that discards nothing. Otherwise sending asks you to save or discard the changes first.
+- The worktree is removed 14 days after the last activity in either app. Monitor keeps the conversation, and the next message from Diff Review restores the worktree.
+- A branch created in Monitor is a separate session; the drawer keeps showing the original one.
+
 ## Development
 
 ```bash

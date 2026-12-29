@@ -102,6 +102,8 @@ interface PiReviewRunRow {
   pi_session_dir: string
   pi_session_id: string
   pi_session_path: string | null
+  backend: PiReviewRun['backend']
+  monitor_session_id: string | null
   state: PiReviewRun['state']
   active_pid: number | null
   keep: number
@@ -199,6 +201,8 @@ export class ReviewStore {
         pi_session_dir TEXT NOT NULL,
         pi_session_id TEXT NOT NULL,
         pi_session_path TEXT,
+        backend TEXT NOT NULL DEFAULT 'rpc',
+        monitor_session_id TEXT,
         state TEXT NOT NULL CHECK(state IN (
           'creating', 'running', 'completed', 'failed', 'interrupted',
           'cleaning', 'cleanup-blocked', 'cleaned'
@@ -235,6 +239,7 @@ export class ReviewStore {
     this.migrateSessionsTable()
     this.migrateAnnotationsTable()
     this.migrateGlobalCommentsTable()
+    this.migratePiReviewRunsTable()
   }
 
   get dataDirectory(): string {
@@ -434,6 +439,7 @@ export class ReviewStore {
     piSessionDir: string,
     piSessionId: string,
     cleanupEligibleAt: string,
+    backend: PiReviewRun['backend'] = 'rpc',
   ): PiReviewRun {
     this.getSession(sessionId)
     const id = createId('pir')
@@ -441,10 +447,10 @@ export class ReviewStore {
     this.database
       .prepare(`
         INSERT INTO pi_review_runs (
-          id, session_id, worktree_path, pi_session_dir, pi_session_id, pi_session_path,
+          id, session_id, worktree_path, pi_session_dir, pi_session_id, pi_session_path, backend,
           state, active_pid, keep, error, started_at, completed_at, last_used_at,
           cleanup_eligible_at, cleaned_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         id,
@@ -453,6 +459,7 @@ export class ReviewStore {
         piSessionDir,
         piSessionId,
         null,
+        backend,
         'creating',
         null,
         0,
@@ -554,6 +561,8 @@ export class ReviewStore {
       Pick<
         PiReviewRun,
         | 'piSessionPath'
+        | 'backend'
+        | 'monitorSessionId'
         | 'state'
         | 'activePid'
         | 'keep'
@@ -573,6 +582,8 @@ export class ReviewStore {
       values.push(value)
     }
     add('piSessionPath', 'pi_session_path', patch.piSessionPath ?? null)
+    if (patch.backend != null) add('backend', 'backend', patch.backend)
+    add('monitorSessionId', 'monitor_session_id', patch.monitorSessionId ?? null)
     add('state', 'state', patch.state ?? null)
     add('activePid', 'active_pid', patch.activePid ?? null)
     add('keep', 'keep', patch.keep == null ? null : Number(patch.keep))
@@ -1027,6 +1038,18 @@ export class ReviewStore {
     return rows.map(globalCommentFromRow)
   }
 
+  private migratePiReviewRunsTable(): void {
+    const columns = this.database
+      .prepare('PRAGMA table_info(pi_review_runs)')
+      .all() as unknown as { name: string }[]
+    if (!columns.some((column) => column.name === 'backend')) {
+      this.database.exec("ALTER TABLE pi_review_runs ADD COLUMN backend TEXT NOT NULL DEFAULT 'rpc'")
+    }
+    if (!columns.some((column) => column.name === 'monitor_session_id')) {
+      this.database.exec('ALTER TABLE pi_review_runs ADD COLUMN monitor_session_id TEXT')
+    }
+  }
+
   private migrateSessionsTable(): void {
     const columns = this.database
       .prepare('PRAGMA table_info(sessions)')
@@ -1305,6 +1328,8 @@ function piReviewRunFromRow(row: PiReviewRunRow): PiReviewRun {
     piSessionDir: row.pi_session_dir,
     piSessionId: row.pi_session_id,
     piSessionPath: row.pi_session_path,
+    backend: row.backend,
+    monitorSessionId: row.monitor_session_id,
     state: row.state,
     activePid: row.active_pid,
     keep: row.keep === 1,

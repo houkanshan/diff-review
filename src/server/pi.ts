@@ -36,8 +36,10 @@ import type {
   PullRequestDetails,
   ReviewSession,
 } from '../shared/types.js'
-import { AppError } from './errors.js'
+import { AppError, errorMessage } from './errors.js'
 import { getPullRequestDetails } from './github.js'
+import { MonitorChats, type MonitorChatView } from './monitorChat.js'
+import { MonitorClient, readMonitorConfig, type MonitorConfig } from './monitorClient.js'
 import {
   type ChatModelSelection,
   cachedPiChatModels,
@@ -55,6 +57,8 @@ const RPC_COMMAND_TIMEOUT_MS = 30_000
 /** Idle Pi RPC processes exit after this long; the next message resumes the saved session. */
 const RPC_IDLE_TIMEOUT_MS = 15 * 60 * 1000
 const PR_CONTEXT_BODY_LIMIT = 4_000
+/** Monitor has no grep, find or ls tool and ignores those names; bash covers them. */
+const CHAT_TOOLS = ['read', 'bash', 'grep', 'find', 'ls']
 
 export type PullRequestDetailsLoader = (
   repositoryRoot: string,
@@ -94,6 +98,11 @@ export class PiReviewRunner {
   private readonly rpcs = new Map<string, RpcHandle>()
   private readonly startingChats = new Set<string>()
   private readonly chatEmitTimers = new Map<string, NodeJS.Timeout>()
+  private readonly monitorChats: MonitorChats
+  /** Monitor session -> the review its chat was last used from. */
+  private readonly monitorReviews = new Map<string, string>()
+  /** Monitor session -> the pull request revision its instructions describe. */
+  private readonly monitorRevisions = new Map<string, string>()
 
   constructor(
     private readonly store: ReviewStore,
@@ -105,7 +114,13 @@ export class PiReviewRunner {
     ) => void = () => undefined,
     private readonly loadPullRequest: PullRequestDetailsLoader = getPullRequestDetails,
     private readonly rpcIdleTimeoutMs = RPC_IDLE_TIMEOUT_MS,
-  ) {}
+    private readonly monitorConfig: MonitorConfig = readMonitorConfig(),
+  ) {
+    this.monitorChats = new MonitorChats(
+      new MonitorClient(monitorConfig),
+      (monitorSessionId) => this.emitMonitorChat(monitorSessionId),
+    )
+  }
 
   initialize(): void {
     // An unhandled rejection would stop the daemon; the next interval retries instead.
@@ -123,6 +138,7 @@ export class PiReviewRunner {
     this.cleanupTimer = null
     for (const timer of this.chatEmitTimers.values()) clearTimeout(timer)
     this.chatEmitTimers.clear()
+    this.monitorChats.close()
     for (const handle of [...this.rpcs.values()]) this.stopRpc(handle)
   }
 
@@ -130,6 +146,13 @@ export class PiReviewRunner {
     this.store.getSession(sessionId)
     const run = this.store.latestPiReviewRunForChat(sessionId)
     if (run == null) return { state: 'idle' }
+    if (run.monitorSessionId != null) {
+      return {
+        ...run,
+        monitorUrl: this.monitorChats.url(run.monitorSessionId),
+        ...(this.monitorChats.isBusy(run.monitorSessionId) ? { state: 'running' as const } : {}),
+      }
+    }
     if (
       (run.state === 'creating' || run.state === 'running') &&
       this.rpcFor(sessionId)?.runId !== run.id &&
@@ -145,6 +168,61 @@ export class PiReviewRunner {
       })
     }
     return run
+  }
+
+  /** One page of the chat, from whichever backend runs it. */
+  async openChat(sessionId: string, before: string | null = null, limit?: number): Promise<PiChatPage> {
+    if (!this.usesMonitor(sessionId)) {
+      await listPiChatModels()
+      return this.getChat(sessionId, before, limit)
+    }
+    const run = this.store.latestPiReviewRunForChat(sessionId)
+    const id = run?.monitorSessionId ?? null
+    let error: string | null = null
+    const models = await this.monitorChats.listModels().catch((caught: unknown) => {
+      error = errorMessage(caught)
+      return []
+    })
+    let view: MonitorChatView | null = null
+    if (id != null) {
+      this.monitorReviews.set(id, sessionId)
+      view = before == null
+        ? await this.monitorChats.open(id, limit)
+        : await this.monitorChats.older(id, before, limit)
+    }
+    return {
+      turns: view?.turns ?? [],
+      nextBefore: view?.nextBefore ?? null,
+      transcriptRevision: view?.transcriptRevision ?? 'none',
+      overlay: view?.overlay ?? null,
+      busy: view?.busy === true || this.startingChats.has(this.chatKey(sessionId)),
+      error: view?.error ?? error ?? run?.error ?? null,
+      piInstalled: true,
+      model: view?.model ?? this.newMonitorChatModel(sessionId, models),
+      models,
+    }
+  }
+
+  async changeChatModel(sessionId: string, choice: PiChatModelChoice | null): Promise<PiChatModelChoice | null> {
+    if (!this.usesMonitor(sessionId)) return this.setChatModel(sessionId, choice)
+    const model = choice ?? defaultPiChatModel(await this.monitorChats.listModels())
+    const id = this.store.latestPiReviewRunForChat(sessionId)?.monitorSessionId
+    if (id != null) await this.monitorChats.setModel(id, model)
+    return this.setChatModel(sessionId, model)
+  }
+
+  /** A chat stays with the backend it started on; one that has not started follows the setting. */
+  private usesMonitor(sessionId: string): boolean {
+    const run = this.store.latestPiReviewRunForChat(sessionId)
+    const started = run != null && (run.backend === 'monitor'
+      ? run.monitorSessionId != null
+      : run.state !== 'cleaned' && run.state !== 'cleaning')
+    return started ? run.backend === 'monitor' : this.monitorConfig.backend === 'monitor'
+  }
+
+  private newMonitorChatModel(sessionId: string, models: readonly PiChatModelOption[]): PiChatModelChoice {
+    const selection = this.chatModelSelection(sessionId)
+    return selection.status === 'set' && selection.model != null ? selection.model : defaultPiChatModel(models)
   }
 
   getChat(sessionId: string, before: string | null = null, limit?: number): PiChatPage {
@@ -208,6 +286,7 @@ export class PiReviewRunner {
   ): Promise<PiChatPage> {
     const additional = message.trim()
     if (!explain && !additional) throw new AppError('INVALID_INPUT', 'Message is required')
+    if (this.usesMonitor(sessionId)) return this.sendToMonitor(sessionId, additional, explain, model)
     if (!isPiInstalled()) {
       throw new AppError('COMMAND_NOT_FOUND', PI_INSTALL_HINT, 503)
     }
@@ -305,6 +384,111 @@ export class PiReviewRunner {
     return this.getChat(sessionId)
   }
 
+  private async sendToMonitor(
+    sessionId: string,
+    message: string,
+    explain: boolean,
+    model?: PiChatModelChoice | null,
+  ): Promise<PiChatPage> {
+    const session = this.store.getSession(sessionId)
+    const { revisionBaseOid: baseOid, revisionHeadOid: headOid } = session
+    if (session.target.kind !== 'pr' || baseOid == null || headOid == null) {
+      throw new AppError('INVALID_REVIEW_TARGET', 'Pi chat requires a pull request revision')
+    }
+    const pullRequestNumber = session.target.number
+    const chatKey = this.chatKey(sessionId)
+    if (this.startingChats.has(chatKey)) throw new AppError('PI_CHAT_BUSY', 'Pi is still starting', 409)
+    this.startingChats.add(chatKey)
+    try {
+      const previous = this.store.latestPiReviewRunForChat(sessionId)
+      let id = previous?.monitorSessionId ?? null
+      // Someone may be using this session in Monitor, so ask instead of trusting the last event.
+      const activity = id == null ? null : await this.monitorChats.activity(id)
+      if (id != null) this.monitorReviews.set(id, sessionId)
+      if (id != null && activity?.busy) {
+        if (explain) throw new AppError('PI_CHAT_BUSY', 'Explain is unavailable while Pi is working', 409)
+        await this.monitorChats.send(id, message, true)
+        return await this.openChat(sessionId)
+      }
+
+      const run = await this.ensureRun(sessionId, session.repositoryRoot, headOid)
+      const revision = `${baseOid}..${headOid}`
+      if (id == null || activity == null) {
+        const details = await this.loadPullRequest(session.repositoryRoot, pullRequestNumber).catch(() => null)
+        id = await this.monitorChats.create({
+          cwd: run.worktreePath,
+          name: `Review #${pullRequestNumber}${details == null ? '' : `: ${details.title}`}`.slice(0, 200),
+          tools: CHAT_TOOLS,
+          instructions: buildPullRequestContext(pullRequestNumber, baseOid, headOid, details),
+          model: model ?? this.newMonitorChatModel(sessionId, await this.monitorChats.listModels()),
+        })
+        this.monitorReviews.set(id, sessionId)
+      } else {
+        if (this.monitorRevisions.get(id) !== revision) {
+          await this.monitorChats.setInstructions(
+            id,
+            await this.pullRequestContext(session.repositoryRoot, pullRequestNumber, baseOid, headOid),
+          )
+        }
+        const current = (await this.monitorChats.open(id)).model
+        if (model != null && piChatModelKey(model) !== piChatModelKey(current)) await this.monitorChats.setModel(id, model)
+      }
+      this.monitorRevisions.set(id, revision)
+      this.store.updatePiReviewRun(run.id, { monitorSessionId: id })
+      await this.monitorChats.send(id, explain
+        ? buildExplainPrompt(sessionId, pullRequestNumber, baseOid, headOid, message)
+        : message, false)
+      this.finishMonitorRun(run.id, null)
+    } catch (error) {
+      const run = this.store.latestPiReviewRunForChat(sessionId)
+      // A run without a session never started; report why until the next attempt.
+      if (run?.backend === 'monitor' && run.monitorSessionId == null) this.finishMonitorRun(run.id, errorMessage(error))
+      throw error
+    } finally {
+      this.startingChats.delete(chatKey)
+      this.onUpdate(sessionId)
+    }
+    return this.openChat(sessionId)
+  }
+
+  /** Monitor holds the live state, so between sends a run is stored as completed. */
+  private finishMonitorRun(runId: string, error: string | null): void {
+    this.activeRuns.delete(runId)
+    this.store.updatePiReviewRun(runId, {
+      state: error == null ? 'completed' : 'failed',
+      error,
+      completedAt: new Date().toISOString(),
+      lastUsedAt: new Date().toISOString(),
+      cleanupEligibleAt: retentionDeadline(),
+      cleanedAt: null,
+    })
+  }
+
+  private emitMonitorChat(monitorSessionId: string): void {
+    const sessionId = this.monitorReviews.get(monitorSessionId)
+    if (sessionId == null) return
+    const overlay = this.monitorChats.overlay(monitorSessionId)
+    const revision = this.monitorChats.revision(monitorSessionId)
+    for (const id of this.store.chatSessionIds(sessionId)) this.onChat(id, overlay, revision)
+  }
+
+  /** Whether the Monitor session of an expired run is unused too; if not, its deadline moves. */
+  private async monitorRunExpired(run: PiReviewRun): Promise<boolean> {
+    if (run.monitorSessionId == null) return true
+    let activity
+    try {
+      activity = await this.monitorChats.activity(run.monitorSessionId)
+    } catch {
+      return false
+    }
+    if (activity == null) return true
+    if (activity.busy) return false
+    const deadline = retentionDeadline(Date.parse(activity.lastActivityAt ?? '') || 0)
+    if (Date.parse(deadline) <= Date.now()) return true
+    this.store.updatePiReviewRun(run.id, { cleanupEligibleAt: deadline })
+    return false
+  }
+
   /** Delivers a message to the running agent after its current tool calls finish. */
   private async steer(handle: RpcHandle, message: string): Promise<void> {
     const overlay = handle.overlay
@@ -375,14 +559,20 @@ export class PiReviewRunner {
     const current = this.getStatus(sessionId)
     if (
       current.state !== 'idle' &&
-      current.state !== 'cleaned' &&
-      current.state !== 'cleaning'
+      // A Monitor session outlives its removed worktree and continues once that is back.
+      (current.monitorSessionId != null ||
+        (current.state !== 'cleaned' && current.state !== 'cleaning'))
     ) {
+      if (current.backend === 'monitor' && current.monitorSessionId == null && this.monitorConfig.backend === 'rpc') {
+        this.store.updatePiReviewRun(current.id, { backend: 'rpc', error: null })
+      }
       if (!pathExists(current.worktreePath)) {
         await mkdir(path.dirname(current.worktreePath), { recursive: true })
         await runProcess('git', ['worktree', 'add', '--detach', '--force', current.worktreePath, headOid], {
           cwd: repositoryRoot,
         })
+      } else if (current.backend === 'monitor') {
+        await this.moveMonitorWorktree(sessionId, current.worktreePath, headOid)
       } else {
         const handle = this.rpcFor(sessionId)
         if (handle?.runId !== current.id || handle.overlay?.working !== true) {
@@ -401,6 +591,7 @@ export class PiReviewRunner {
       piSessionDir,
       piSessionId,
       retentionDeadline(),
+      this.monitorConfig.backend,
     )
     this.activeRuns.add(run.id)
     this.onUpdate(sessionId)
@@ -420,6 +611,22 @@ export class PiReviewRunner {
       })
       this.onUpdate(sessionId)
       throw error
+    }
+  }
+
+  /** People can work in this worktree from Monitor, so unlike `syncWorktreeHead` this discards nothing. */
+  private async moveMonitorWorktree(sessionId: string, worktreePath: string, headOid: string): Promise<void> {
+    const head = (await runProcess('git', ['rev-parse', 'HEAD'], { cwd: worktreePath })).stdout.trim()
+    if (head === headOid) return
+    const reviewed = this.store.chatSessionIds(sessionId).map((id) => this.store.getSession(id).revisionHeadOid)
+    const moved = reviewed.includes(head)
+      && (await runProcess('git', ['checkout', '--detach', headOid], { cwd: worktreePath, allowFailure: true })).exitCode === 0
+    if (!moved) {
+      throw new AppError(
+        'PI_CHAT_WORKTREE_CHANGED',
+        `The chat's worktree has its own changes, so it cannot move to the new revision. Save or discard them in ${worktreePath}, check out ${headOid.slice(0, 12)} there, then send again.`,
+        409,
+      )
     }
   }
 
@@ -455,7 +662,7 @@ export class PiReviewRunner {
       'rpc',
       '--approve',
       '--tools',
-      'read,bash,grep,find,ls',
+      CHAT_TOOLS.join(','),
       ...model.args,
       '--append-system-prompt',
       await this.pullRequestContext(repositoryRoot, pullRequestNumber, baseOid, headOid),
@@ -818,6 +1025,7 @@ export class PiReviewRunner {
       if (isProcessAlive(current.activePid)) return
       current = this.store.updatePiReviewRun(current.id, { activePid: null })
     }
+    if (current.backend === 'monitor' && !await this.monitorRunExpired(current)) return
     const claimed = this.store.claimPiReviewRunForCleanup(current.id)
     if (claimed == null) return
     current = claimed
