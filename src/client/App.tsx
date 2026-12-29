@@ -4095,7 +4095,7 @@ function PullRequestCommentComposer({
       {error != null && <p className="pr-action-error" role="alert">{error}</p>}
       <footer>
         <small>⌘/Ctrl+Enter to submit</small>
-        <DictationButton input={commentInput} onChange={setBody} disabled={busy} />
+        <DictationButton input={commentInput} onChange={setBody} disabled={busy} standing={!compact} />
         <button
           type="button"
           disabled={busy || !body.trim()}

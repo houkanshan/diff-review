@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import { AuthGate } from './AuthGate'
 import { configureHostConnection, type CredentialProvider } from './hostCredential'
+import { trackClientInUse } from './dictationShortcut'
 import { HostEnvironmentContext, type HostEnvironment } from './hostEnvironment'
 import type { ChatMessage } from '../shared/types'
 import { createRevealChannel, revealTargetFromPath, type RevealChannel, type RevealFile } from './revealChannel'
@@ -104,6 +105,7 @@ function HostedClient({
     reveal,
   }), [container, onPathChange, onSearchChange, onSendToChat, dictation, path, portalContainer, reveal, shadow])
   useEffect(() => () => queryClient.clear(), [queryClient])
+  useEffect(() => trackClientInUse(container), [container])
   return (
     <HostEnvironmentContext.Provider value={environment}>
       <QueryClientProvider client={queryClient}>

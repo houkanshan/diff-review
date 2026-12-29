@@ -4,6 +4,7 @@ import { ArrowUp, Check, Mic, MicOff, RotateCcw, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { DictationStatus } from '../shared/dictation'
 import { getDictationStatus } from './api'
+import { isClientInUse, nextUse, registerDictationTarget } from './dictationShortcut'
 import { insertDictation } from './insertDictation'
 import { HostPortal } from './HostPortal'
 import { useHostEnvironment } from './hostEnvironment'
@@ -27,13 +28,15 @@ function setupHelp(info?: DictationStatus) {
 /** Focusing a text field on these devices opens the on-screen keyboard, and only during a tap. */
 const touchKeyboard = () => window.matchMedia('(pointer: coarse)').matches
 
-export function DictationButton({ input, onChange, onSend, disabled }: {
+export function DictationButton({ input, onChange, onSend, disabled, standing = false }: {
   input: RefObject<HTMLTextAreaElement | null>
   onChange(value: string): void
   onSend?(value: string): void
   disabled: boolean
+  /** The field is always on the page, so ⌘D finds it only after the reader has focused it. */
+  standing?: boolean
 }) {
-  const { embedded, dictation } = useHostEnvironment()
+  const { embedded, dictation, hotkeyTarget } = useHostEnvironment()
   // Never check or record against a remote review daemon in embedded mode.
   const start = embedded ? dictation?.start : recordLocally
   const availability = useQuery({
@@ -73,32 +76,37 @@ export function DictationButton({ input, onChange, onSend, disabled }: {
   const status = availability.isError ? undefined : availability.data
   const info = !embedded && status?.status === 'ready' && !microphoneAvailable()
     ? { ...status, status: 'microphone' as const } : status
-  const ready = info?.status === 'ready' && !!start && !disabled
   const active = state != null
-  // Keep the shortcut local to this editor, including a portaled popup in a shadow root.
+  // Mounting counts as use: the reader opened this field, unless it is always on the page.
+  const usedAt = useRef(0)
   useEffect(() => {
-    if (!ready && !active) return
-    const keydown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return
-      const cancel = active && event.key === 'Escape'
-      if (!cancel && (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey
-        || (event.key.toLowerCase() !== 'd' && event.code !== 'KeyD'))) return
-      const path = event.composedPath()
-      if (!(input.current && path.includes(input.current)) && !(panel.current && path.includes(panel.current))) return
-      event.preventDefault()
-      // Escape must not dismiss the parent drawer with its unsent draft.
-      if (cancel) {
-        event.stopPropagation()
-        discard()
-        return
-      }
-      if (event.repeat) return
-      if (active) finish(true)
-      else press(event.timeStamp)
-    }
-    window.addEventListener('keydown', keydown, true)
-    return () => window.removeEventListener('keydown', keydown, true)
-  }, [ready, active, input, start])
+    if (!standing) usedAt.current = nextUse()
+    const field = input.current
+    const focused = () => { usedAt.current = nextUse() }
+    field?.addEventListener('focus', focused)
+    return () => field?.removeEventListener('focus', focused)
+  }, [input, standing])
+  // A temporarily disabled field keeps the shortcut, so speech never lands in another one.
+  const available = info?.status === 'ready' && !!start
+  const ready = available && !disabled
+  useEffect(() => {
+    if (!available && !active) return
+    return registerDictationTarget({
+      recording: active,
+      usedAt: () => usedAt.current,
+      reachable: () => input.current != null && !input.current.closest('[inert], [aria-hidden="true"]')
+        && input.current.checkVisibility({ visibilityProperty: true }),
+      contains: path => [input.current, panel.current].some(node => node != null && path.includes(node)),
+      inUse: path => isClientInUse(hotkeyTarget, path),
+      trigger(event) {
+        if (active) return finish(true)
+        if (!ready) return
+        input.current?.scrollIntoView({ block: 'nearest' })
+        press(event.timeStamp)
+      },
+      discard: () => discard(),
+    })
+  }, [available, ready, active, input, start, hotkeyTarget])
   if (!start) return null
   if (!state && info?.status !== 'ready') {
     const checking = availability.isPending
