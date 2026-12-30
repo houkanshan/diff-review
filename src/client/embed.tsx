@@ -12,6 +12,7 @@ import type { ChatMessage } from '../shared/types'
 import { createRevealChannel, revealTargetFromPath, type RevealChannel, type RevealFile } from './revealChannel'
 import { createMemoryRouter } from './router'
 import { ToastHost } from './Toasts'
+import { showErrorToast } from './toastManager'
 // Raw source: the scoping rewrite below matches the authored CSS, not a minified build.
 import appStyles from './styles.css?raw'
 import streamdownStyles from 'streamdown/styles.css?raw'
@@ -37,6 +38,8 @@ export interface DiffReviewMountOptions {
    * host posts `sent` to `/api/sessions/<reviewSessionId>/sent-to-chat`. Omit to hide Send.
    */
   onSendToChat?(message: ChatMessage): Promise<void>
+  /** Shows a failed action whose own view is gone. May be called after `unmount()`. */
+  onUnseenError?(title: string, message: string): void
 }
 
 export interface DiffReviewHandle {
@@ -76,6 +79,7 @@ function HostedClient({
   onSearchChange,
   dictation,
   onSendToChat,
+  onUnseenError = showErrorToast,
   reveal,
 }: {
   shadow: ShadowRoot
@@ -85,6 +89,7 @@ function HostedClient({
   onSearchChange?: DiffReviewMountOptions['onSearchChange']
   dictation?: DiffReviewMountOptions['dictation']
   onSendToChat?: DiffReviewMountOptions['onSendToChat']
+  onUnseenError?: DiffReviewMountOptions['onUnseenError']
   reveal: RevealChannel
 }) {
   const [queryClient] = useState(() => new QueryClient({
@@ -102,8 +107,9 @@ function HostedClient({
     onSearchChange,
     dictation,
     onSendToChat,
+    onUnseenError,
     reveal,
-  }), [container, onPathChange, onSearchChange, onSendToChat, dictation, path, portalContainer, reveal, shadow])
+  }), [container, onPathChange, onSearchChange, onSendToChat, onUnseenError, dictation, path, portalContainer, reveal, shadow])
   useEffect(() => () => queryClient.clear(), [queryClient])
   useEffect(() => trackClientInUse(container), [container])
   return (
@@ -143,7 +149,7 @@ export function mountDiffReview(element: HTMLElement, options: DiffReviewMountOp
   const render = () => {
     root?.render(
       <StrictMode>
-        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} dictation={options.dictation} onSendToChat={options.onSendToChat} reveal={reveal} />
+        <HostedClient key={generation} shadow={shadow} container={container} path={path} onPathChange={options.onPathChange} onSearchChange={options.onSearchChange} dictation={options.dictation} onSendToChat={options.onSendToChat} onUnseenError={options.onUnseenError} reveal={reveal} />
       </StrictMode>,
     )
   }

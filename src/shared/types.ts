@@ -701,6 +701,8 @@ export interface SubmitPullRequestReviewInput {
 export interface SquashMergePullRequestInput {
   repositoryPath: string
   expectedHeadOid: string
+  /** Marks a draft ready first. If the merge then fails, the pull request stays ready. */
+  markReady?: boolean
 }
 
 export interface UpdatePullRequestDraftInput {

@@ -448,9 +448,15 @@ export class ApiHandler {
       const number = Number(pullRequestMergeMatch[1])
       const input = parseSquashMergePullRequestInput(await readJson(request))
       const root = await resolveRepository(input.repositoryPath)
-      await squashMergePullRequest(root, number, input.expectedHeadOid)
-      invalidatePullRequestDetailsCache()
-      await invalidatePullRequestListCache(root)
+      try {
+        // Both steps belong to one request: a client that goes away in between cannot stop the merge.
+        if (input.markReady) await setPullRequestDraft(root, number, false)
+        await squashMergePullRequest(root, number, input.expectedHeadOid)
+      } finally {
+        // A failed merge may still have marked the pull request ready.
+        invalidatePullRequestDetailsCache()
+        await invalidatePullRequestListCache(root)
+      }
       response.writeHead(204).end()
       return
     }
@@ -1363,6 +1369,7 @@ function parseSquashMergePullRequestInput(value: unknown): SquashMergePullReques
   return {
     repositoryPath: expectString(object.repositoryPath, 'repositoryPath'),
     expectedHeadOid: expectTrimmedString(object.expectedHeadOid, 'expectedHeadOid'),
+    markReady: object.markReady === undefined ? false : expectBoolean(object.markReady, 'markReady'),
   }
 }
 

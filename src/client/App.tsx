@@ -1148,10 +1148,17 @@ function PullRequestsPage({
               refreshPullRequestData(details.number)
             },
             onSquashMerge: async () => {
-              await squashMergePullRequest(details.number, {
-                repositoryPath: route.repositoryPath,
-                expectedHeadOid: pullRequestRevisionHead(session),
-              })
+              try {
+                await squashMergePullRequest(details.number, {
+                  repositoryPath: route.repositoryPath,
+                  expectedHeadOid: pullRequestRevisionHead(session),
+                  markReady: details.isDraft,
+                })
+              } catch (error) {
+                // A failed merge may still have marked the pull request ready.
+                void refreshPullRequestData(details.number)
+                throw error
+              }
               await refreshPullRequestData(details.number)
             },
             onRefreshDetails: () => refreshPullRequestDetails(details.number),
@@ -3590,6 +3597,12 @@ function PullRequestViewHeader({
   const [mergeBusy, setMergeBusy] = useState(false)
   const [mergeError, setMergeError] = useState<string | null>(null)
   const [mergeOpen, setMergeOpen] = useState(false)
+  const { onUnseenError } = useHostEnvironment()
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const mergeBlockedReason = squashMergeBlockedReason(details, currentRevision)
   const setDraft = async (isDraft: boolean) => {
     setDraftBusy(true)
@@ -3610,12 +3623,13 @@ function PullRequestViewHeader({
     setMergeBusy(true)
     setMergeError(null)
     try {
-      // If the merge then fails, the pull request stays ready and a retry only merges.
-      if (details.isDraft) await onSetDraft(false)
       await onSquashMerge()
       setMergeOpen(false)
     } catch (caught) {
-      setMergeError(caught instanceof Error ? caught.message : String(caught))
+      const message = caught instanceof Error ? caught.message : String(caught)
+      setMergeError(message)
+      // The reader left this pull request, so the header can no longer show the error.
+      if (!mounted.current) onUnseenError(`Could not merge #${details.number}`, message)
     } finally {
       setMergeBusy(false)
     }

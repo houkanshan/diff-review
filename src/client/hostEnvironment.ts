@@ -3,6 +3,7 @@ import type { StartDictation } from './dictation'
 import type { ChatMessage } from '../shared/types'
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import { pageReveal, type RevealChannel } from './revealChannel'
+import { showErrorToast } from './toastManager'
 import { browserRouter, type AppRouter } from './router'
 
 /**
@@ -26,6 +27,8 @@ export interface HostEnvironment {
   onSearchChange?(openSearch: (() => void) | null): void
   /** Delivers comments to the host's chat and records them as sent; rejects when not accepted. */
   onSendToChat?(message: ChatMessage): Promise<void>
+  /** Reports a failed action whose own view is gone; the whole client may already be unmounted. */
+  onUnseenError(title: string, message: string): void
   /** Annotations the host asked to show. */
   reveal: RevealChannel
 }
@@ -38,6 +41,7 @@ export const standaloneEnvironment: HostEnvironment = {
   layoutElement: null,
   portalContainer: undefined,
   hotkeyTarget: undefined,
+  onUnseenError: showErrorToast,
   reveal: pageReveal,
 }
 

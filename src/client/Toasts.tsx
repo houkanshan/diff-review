@@ -1,8 +1,7 @@
 import { HostPortal } from './HostPortal'
 import { Toast } from '@base-ui/react/toast'
 import type { ReactNode } from 'react'
-
-const toastManager = Toast.createToastManager()
+import { toastManager } from './toastManager'
 
 export function showCopiedToast(title = 'Copied', timeout = 1600) {
   toastManager.add({
