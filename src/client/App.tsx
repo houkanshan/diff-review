@@ -3598,11 +3598,7 @@ function PullRequestViewHeader({
   const [mergeError, setMergeError] = useState<string | null>(null)
   const [mergeOpen, setMergeOpen] = useState(false)
   const { onUnseenError } = useHostEnvironment()
-  const mounted = useRef(false)
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
+  const headerRef = useRef<HTMLElement>(null)
   const mergeBlockedReason = squashMergeBlockedReason(details, currentRevision)
   const setDraft = async (isDraft: boolean) => {
     setDraftBusy(true)
@@ -3628,14 +3624,14 @@ function PullRequestViewHeader({
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught)
       setMergeError(message)
-      // The reader left this pull request, so the header can no longer show the error.
-      if (!mounted.current) onUnseenError(`Could not merge #${details.number}`, message)
+      // The reader left this pull request: the header is unmounted, or a host hid it in an inactive tab.
+      if (!headerRef.current?.getClientRects().length) onUnseenError(`Could not merge #${details.number}`, message)
     } finally {
       setMergeBusy(false)
     }
   }
   return (
-    <header className="pr-workspace-header">
+    <header ref={headerRef} className="pr-workspace-header">
       <div className="pr-header-leading">
         {onOpenPullRequestList != null && (
           <button

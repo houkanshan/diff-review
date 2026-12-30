@@ -38,7 +38,7 @@ export interface DiffReviewMountOptions {
    * host posts `sent` to `/api/sessions/<reviewSessionId>/sent-to-chat`. Omit to hide Send.
    */
   onSendToChat?(message: ChatMessage): Promise<void>
-  /** Shows a failed action whose own view is gone. May be called after `unmount()`. */
+  /** Shows a failed action whose own view is gone or hidden. May be called after `unmount()`. */
   onUnseenError?(title: string, message: string): void
 }
 

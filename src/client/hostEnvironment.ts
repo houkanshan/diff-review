@@ -27,7 +27,7 @@ export interface HostEnvironment {
   onSearchChange?(openSearch: (() => void) | null): void
   /** Delivers comments to the host's chat and records them as sent; rejects when not accepted. */
   onSendToChat?(message: ChatMessage): Promise<void>
-  /** Reports a failed action whose own view is gone; the whole client may already be unmounted. */
+  /** Reports a failed action whose own view is gone or hidden; the whole client may already be unmounted. */
   onUnseenError(title: string, message: string): void
   /** Annotations the host asked to show. */
   reveal: RevealChannel
