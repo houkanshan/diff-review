@@ -209,6 +209,7 @@ import {
   updateGlobalComment,
 } from './api'
 import { applyHoveredRange } from './importance'
+import { applyWrapIndents, wrapIndentCSS } from './wrapIndent'
 import { formatTimestamp, relativeTime, relativeTimeAgo } from './time'
 import {
   annotationEditCaretOffset,
@@ -1560,6 +1561,7 @@ function ReviewWorkspace({
       },
       onPostRender(node, _instance, phase, context) {
         if (phase !== 'unmount') {
+          applyWrapIndents(node, context.item.id)
           applyHoveredRange(node, context, hoveredAnnotationRef.current)
         }
       },
@@ -1569,6 +1571,7 @@ function ReviewWorkspace({
         // Not keyed on data-sticky: Pierre caches header HTML, so the attribute goes stale when stickyHeaders changes.
         '[data-diffs-header] { position: var(--diff-header-position); top: var(--section-bar-height, 0px); z-index: 1; background-color: var(--diffs-bg); }',
         '[data-review-hover] { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--blue) 50%, transparent); background-image: linear-gradient(color-mix(in srgb, var(--blue) 8%, transparent), color-mix(in srgb, var(--blue) 8%, transparent)); }',
+        wrapIndentCSS,
       ].join(' '),
     }),
     [layout, openComposer, overflow, resolvedTheme, stickyDiff],
@@ -1592,6 +1595,7 @@ function ReviewWorkspace({
     unsafeCSS: diffOptions.unsafeCSS,
   }), [diffOptions])
   const handleNarrativePostRender = useCallback((node: HTMLElement, id: string) => {
+    applyWrapIndents(node, id)
     applyHoveredRange(node, { item: { id } }, hoveredAnnotationRef.current)
   }, [])
 
