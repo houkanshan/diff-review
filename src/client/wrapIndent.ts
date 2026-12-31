@@ -77,7 +77,7 @@ export const wrapIndentCSS = `
     position: absolute;
     left: calc(var(--wrap-line-start) + var(--wrap-hang) - ${ARROW_COLUMNS}ch);
     width: ${ARROW_COLUMNS}ch;
-    height: 100vh;
+    height: 9999lh;
     margin-top: 1lh;
     background-color: inherit;
     pointer-events: none;
