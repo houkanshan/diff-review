@@ -17,6 +17,8 @@ const MAX_RESTORE_MS = 8000
 const STABLE_MS = 600
 /** Scrolls this long after input or navigation count as the reader's; later ones are layout settling. */
 const INTENT_WINDOW_MS = 1500
+/** A longer pause than this between scroll events ends the momentum of a touch scroll. */
+const MOMENTUM_GAP_MS = 250
 
 export interface DiffScrollMemoryOptions {
   /** The scrolling `.diff-view` element; a new element restores the stored position. */
@@ -72,11 +74,13 @@ export function useDiffScrollMemory(options: DiffScrollMemoryOptions): DiffScrol
       gestureActive = true
       markIntent()
     }
+    // A flick on a phone keeps scrolling for several seconds, longer than the intent window.
+    let momentumAt: number | null = null
     const endGesture = () => {
       if (!gestureActive) return
       gestureActive = false
-      // Momentum scrolling continues briefly after release.
       markIntent()
+      momentumAt = performance.now()
     }
     const capture = () => {
       frame = null
@@ -93,6 +97,12 @@ export function useDiffScrollMemory(options: DiffScrollMemoryOptions): DiffScrol
       saveTimer.current = window.setTimeout(flushSave, SAVE_DELAY_MS)
     }
     const onScroll = () => {
+      if (momentumAt != null) {
+        const now = performance.now()
+        const continues = now - momentumAt <= MOMENTUM_GAP_MS
+        momentumAt = continues ? now : null
+        if (continues) lastIntent.current = now
+      }
       scrolledViewKey = latest.current.viewKey
       if (frame == null) frame = window.requestAnimationFrame(capture)
     }
