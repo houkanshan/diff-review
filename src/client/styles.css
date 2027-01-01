@@ -78,6 +78,16 @@ textarea {
   font: inherit;
 }
 
+/* iOS zooms the page to a focused field with smaller text, and stays zoomed afterwards. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+    line-height: 1.35 !important;
+  }
+}
+
 button {
   cursor: pointer;
 }

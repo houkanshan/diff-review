@@ -226,6 +226,7 @@ import { type AppRoute } from './router'
 import { useHostEnvironment, usePhonePage } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
 import { DictationButton } from './DictationButton'
+import { useEditorFocus, useEditorReveal } from './editorFocus'
 import { canAutoRefreshReview } from '../shared/sessionRefresh'
 import { holdDraft, settleHeldDraft, takeHeldDraft } from './heldDrafts'
 import { hasDocumentSelection } from './documentSelection'
@@ -1807,6 +1808,7 @@ function ReviewWorkspace({
     locator: diffLocator,
   })
   const diffNavigated = diffScrollMemory.navigated
+  useEditorReveal(diffScroller)
 
   useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
@@ -6696,14 +6698,7 @@ function CommentEditor({
   const setDraftIntent = onIntentChange ?? setLocalIntent
   const [busy, setBusy] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  useLayoutEffect(() => {
-    if (!autoFocus || caretOffset == null) return
-    const textarea = textareaRef.current
-    if (textarea == null) return
-    const offset = Math.min(Math.max(caretOffset, 0), textarea.value.length)
-    textarea.focus()
-    textarea.setSelectionRange(offset, offset)
-  }, [autoFocus, caretOffset])
+  useEditorFocus(textareaRef, { enabled: autoFocus, caretOffset })
   const save = async () => {
     if (busy || !value.trim()) return
     setBusy(true)
@@ -6720,7 +6715,6 @@ function CommentEditor({
     <div className="note-editor">
       <textarea
         ref={textareaRef}
-        autoFocus={autoFocus && caretOffset == null}
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
@@ -6903,6 +6897,7 @@ function InlineComposer({
 }) {
   const [draft, setDraft] = useAtom(composerDraftAtom)
   const commentInput = useRef<HTMLTextAreaElement>(null)
+  useEditorFocus(commentInput)
   const sessionId = useAtomValue(composerSessionIdAtom)
   const store = useStore()
   const reviewCommentAvailable = useAtomValue(reviewCommentAvailableAtom) &&
@@ -6948,7 +6943,6 @@ function InlineComposer({
       </div>
       <textarea
         ref={commentInput}
-        autoFocus
         value={draft.comment}
         onChange={(event) => setDraft((current) => ({ ...current, comment: event.target.value }))}
         placeholder="What should the reviewer know?"
