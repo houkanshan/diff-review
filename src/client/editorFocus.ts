@@ -62,15 +62,27 @@ export function trackEditorReveal(scroller: HTMLElement): () => void {
   }
   const heightOf = ({ top, bottom }: { top: number; bottom: number }) => bottom - top
   let height = heightOf(view())
+  // The height without a keyboard, so that one that only gets shorter is not taken for closing.
+  let fullHeight = height
+  let width = scroller.clientWidth
   let moved: { from: number; to: number } | null = null
   let frame = 0
 
+  // On the content, because padding on the scroller would also shift CodeView's sticky positioning.
+  const setExtraRange = (value: string) => {
+    const content = scroller.lastElementChild as HTMLElement | null
+    if (content != null) content.style.marginBottom = value
+  }
   const reveal = () => {
     const active = (scroller.getRootNode() as Document | ShadowRoot).activeElement
     const editor = active != null && scroller.contains(active)
       ? active.closest('.inline-composer, .note-editor') : null
     if (editor == null) return
-    const shift = editorRevealShift(editor.getBoundingClientRect(), view())
+    const visible = view()
+    // Safari's keyboard covers the end of the diff; let the last lines scroll above it.
+    const covered = scroller.getBoundingClientRect().bottom - visible.bottom
+    setExtraRange(covered >= 1 ? `${covered}px` : '')
+    const shift = editorRevealShift(editor.getBoundingClientRect(), visible)
     if (Math.abs(shift) < 1) return
     const before = scroller.scrollTop
     const from = moved != null && Math.abs(moved.to - before) <= 1 ? moved.from : before
@@ -94,11 +106,23 @@ export function trackEditorReveal(scroller: HTMLElement): () => void {
   const onResize = () => {
     const next = heightOf(view())
     if (Math.abs(next - height) < 1) return
-    const grew = next > height
     height = next
-    if (!grew) return reveal()
+    if (scroller.clientWidth !== width) {
+      width = scroller.clientWidth
+      fullHeight = next
+      moved = null
+    }
+    if (next < fullHeight - 1) {
+      reveal()
+      // Rows near the end of the diff can still move while the virtualizer measures them.
+      window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(reveal)
+      return
+    }
+    fullHeight = next
     if (moved != null && Math.abs(moved.to - scroller.scrollTop) <= 1) scroller.scrollTop = moved.from
     moved = null
+    setExtraRange('')
   }
   // Pierre's CodeView lays out for a new scroller height in its own, older ResizeObserver. The viewport's
   // event comes before that, when the editor is not at its new place yet.
@@ -117,6 +141,7 @@ export function trackEditorReveal(scroller: HTMLElement): () => void {
   return () => {
     window.cancelAnimationFrame(frame)
     observer.disconnect()
+    setExtraRange('')
     viewport?.removeEventListener('resize', onViewportResize)
     scroller.removeEventListener('scroll', onScroll)
     scroller.removeEventListener('focusin', onFocus)

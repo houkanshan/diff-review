@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { Component, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 import { FileDiff, Virtualizer, useVirtualizer, type CodeViewItem, type FileDiffOptions } from '@pierre/diffs/react'
 import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFileDiff, type CodeViewLineSelection, type FileDiff as FileDiffInstance, type FileDiffMetadata, type SelectionSide } from '@pierre/diffs'
 import type { NarrativeGroup } from './reviewFileGroups'
@@ -178,6 +178,7 @@ export const NarrativeDiffView = forwardRef<NarrativeDiffViewHandle, Props>(func
           return [<NarrativeFile key={`file:${item.id}`} {...props} item={item} instances={instances.current} nodes={nodes.current} files={files.current} searchRef={searchRef} />]
         }),
       ])}
+      <ScrollKeeper host={host} groups={props.groups} items={props.items} />
     </Virtualizer>
   </div>
 })
@@ -186,6 +187,28 @@ function VirtualizerLayout({ groups, options }: Pick<Props, 'groups' | 'options'
   const virtualizer = useVirtualizer()
   useLayoutEffect(() => { virtualizer?.markDOMDirty() }, [virtualizer, groups, options])
   return null
+}
+
+/**
+ * Keeps the scroll position while files rerender: near the end of a diff, WebKit can drop it by thousands of
+ * pixels as soon as an annotation card leaves the DOM. Only a class can read it before the commit changes the DOM.
+ * Rendered last, so it restores after every file's layout effect.
+ */
+class ScrollKeeper extends Component<Pick<Props, 'groups' | 'items'> & { host: RefObject<HTMLDivElement | null> }> {
+  scroller() {
+    return this.props.host.current?.querySelector<HTMLElement>('.diff-view')
+  }
+  getSnapshotBeforeUpdate(previous: Pick<Props, 'groups' | 'items'>): number | null {
+    if (previous.items === this.props.items && previous.groups === this.props.groups) return null
+    return this.scroller()?.scrollTop ?? null
+  }
+  componentDidUpdate(_props: unknown, _state: unknown, before: number | null) {
+    const scroller = this.scroller()
+    if (before != null && scroller != null && scroller.scrollTop < before) scroller.scrollTop = before
+  }
+  render() {
+    return null
+  }
 }
 
 const FILE_METRICS = { ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight: 16 }

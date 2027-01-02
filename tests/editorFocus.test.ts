@@ -4,7 +4,7 @@ import { editorRevealShift, trackEditorReveal } from '../src/client/editorFocus'
 const box = (top: number, bottom: number) => ({ top, bottom })
 
 /** A diff scroller from y=100 to 800 with an open editor at a fixed place in its content. */
-function setup(editorTop: number, editorHeight = 130) {
+function setup(editorTop: number, editorHeight = 130, contentHeight = 10_000) {
   const frames: FrameRequestCallback[] = []
   const resized: Array<() => void> = []
   const viewport = Object.assign(new EventTarget(), { offsetTop: 0, height: 800 })
@@ -21,13 +21,24 @@ function setup(editorTop: number, editorHeight = 130) {
   const field = { closest: () => ({
     getBoundingClientRect: () => box(editorTop - scroller.scrollTop, editorTop - scroller.scrollTop + editorHeight),
   }) }
-  const scroller = Object.assign(new EventTarget(), {
-    scrollTop: 1000,
+  const scroller = Object.assign(new EventTarget() as EventTarget & { scrollTop: number }, {
+    clientWidth: 400,
+    lastElementChild: { style: { marginBottom: '' } },
     getBoundingClientRect: () => box(100, state.bottom),
     getRootNode: () => ({ activeElement: field }),
     contains: () => true,
   })
-  Object.defineProperty(scroller, 'clientHeight', { get: () => state.bottom - 100 })
+  let scrollTop = 1000
+  Object.defineProperties(scroller, {
+    clientHeight: { get: () => state.bottom - 100 },
+    scrollTop: {
+      get: () => scrollTop,
+      set: (value: number) => {
+        const range = contentHeight + (parseFloat(scroller.lastElementChild.style.marginBottom) || 0) - (state.bottom - 100)
+        scrollTop = Math.max(0, Math.min(value, range))
+      },
+    },
+  })
   const stop = trackEditorReveal(scroller as unknown as HTMLElement)
   return {
     scroller, stop,
@@ -63,6 +74,29 @@ test.each(['resizePage', 'resizeViewport'] as const)('reveals the editor above t
   expect(scroller.scrollTop).toBe(1600 + 130 + 8 - 450)
   actions[resize](800)
   expect(scroller.scrollTop).toBe(1000)
+})
+
+test.each(['resizePage', 'resizeViewport'] as const)('stays with the editor while the keyboard only changes height (%s)', (resize) => {
+  const { scroller, focus, ...actions } = setup(1600)
+  focus()
+  actions[resize](450)
+  const revealed = scroller.scrollTop
+  actions[resize](500)
+  expect(scroller.scrollTop).toBe(revealed)
+  actions[resize](420)
+  expect(scroller.scrollTop).toBe(1600 + 130 + 8 - 420)
+  actions[resize](800)
+  expect(scroller.scrollTop).toBe(1000)
+})
+
+test('reveals an editor on the last lines, which Safari leaves no room to scroll to', () => {
+  const { scroller, focus, resizeViewport } = setup(1600, 130, 1700)
+  focus()
+  resizeViewport(450)
+  expect(scroller.scrollTop).toBe(1600 + 130 + 8 - 450)
+  resizeViewport(800)
+  expect(scroller.scrollTop).toBe(1000)
+  expect(scroller.lastElementChild.style.marginBottom).toBe('')
 })
 
 test('waits for the virtualizer to lay out a resized page before measuring', () => {
