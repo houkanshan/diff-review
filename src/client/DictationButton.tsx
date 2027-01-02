@@ -45,13 +45,15 @@ function DictationLevels({ levels }: { levels: number[] }) {
   )
 }
 
-export function DictationButton({ input, onChange, onSend, disabled, standing = false }: {
+export function DictationButton({ input, onChange, onSend, disabled, standing = false, quote }: {
   input: RefObject<HTMLTextAreaElement | null>
   onChange(value: string): void
   onSend?(value: string): void
   disabled: boolean
   /** The field is always on the page, so ⌘D finds it only after the reader has focused it. */
   standing?: boolean
+  /** What the field comments on. */
+  quote?(): string
 }) {
   const { embedded, dictation, hotkeyTarget } = useHostEnvironment()
   // Never check or record against a remote review daemon in embedded mode.
@@ -67,14 +69,14 @@ export function DictationButton({ input, onChange, onSend, disabled, standing = 
   })
   const session = useRef<ReturnType<StartDictation> | null>(null)
   const [state, setState] = useState<VoiceState | null>(null)
-  const actions = useRef({ onChange, onSend })
+  const actions = useRef({ onChange, onSend, quote })
   const panel = useRef<HTMLDivElement>(null)
   const phase = useRef<VoiceState['phase']>('starting')
   const held = useRef<AbortController | null>(null)
   const sendFrom = useRef<string | undefined>(undefined)
   const resume = useRef<{ value: string; caret: number } | true | undefined>(undefined)
   useLayoutEffect(() => {
-    actions.current = { onChange, onSend }
+    actions.current = { onChange, onSend, quote }
     // Typing continues in the field once the text is committed; a frame callback can run before that.
     const next = resume.current
     resume.current = undefined
@@ -208,7 +210,7 @@ export function DictationButton({ input, onChange, onSend, disabled, standing = 
             previous.notice === next.notice && previous.error === next.error && previous.canRetry === next.canRetry
             ? previous : next
         )
-      }, insert)
+      }, insert, () => ({ quote: actions.current.quote?.(), draft: input.current?.value }))
     } catch (error) {
       phase.current = 'failed'
       setState({ phase: 'failed', error: error instanceof Error ? error.message : 'Microphone unavailable.' })

@@ -226,6 +226,7 @@ import { type AppRoute } from './router'
 import { useHostEnvironment, usePhonePage } from './hostEnvironment'
 import { HostPortal } from './HostPortal'
 import { DictationButton } from './DictationButton'
+import { dictationQuote } from './dictationQuote'
 import { useEditorFocus, useEditorReveal } from './editorFocus'
 import { canAutoRefreshReview } from '../shared/sessionRefresh'
 import { holdDraft, settleHeldDraft, takeHeldDraft } from './heldDrafts'
@@ -1736,6 +1737,7 @@ function ReviewWorkspace({
     <InlineAnnotation
       interactive={interactive}
       annotation={annotation}
+      files={parsedFiles}
       onHover={setHoveredAnnotationId}
       replies={replies}
       onArchive={(annotationId) => setArchived(annotationId, true)}
@@ -1767,6 +1769,7 @@ function ReviewWorkspace({
     return metadata.kind === 'composer' ? (
       <InlineComposer
         selection={metadata.selection}
+        files={parsedFiles}
         onCancel={closeComposer}
         onSubmitted={handleComposerSubmitted}
       />
@@ -1779,7 +1782,7 @@ function ReviewWorkspace({
       ),
       false,
     )
-  }, [handleComposerSubmitted, renderInlineAnnotation, session.annotations])
+  }, [closeComposer, handleComposerSubmitted, parsedFiles, renderInlineAnnotation, session.annotations])
 
   useLayoutEffect(() => {
     setDiffScroller(diffWorkspaceRef.current?.querySelector<HTMLElement>('.diff-view') ?? null)
@@ -4062,6 +4065,7 @@ function PullRequestCommentComposer({
   placeholder = 'Add to the conversation…',
   submitLabel = 'Add comment',
   ariaLabel = 'Add comment',
+  quote,
 }: {
   onAddComment(body: string, replyToId?: string | null): Promise<void>
   compact?: boolean
@@ -4069,6 +4073,8 @@ function PullRequestCommentComposer({
   placeholder?: string
   submitLabel?: string
   ariaLabel?: string
+  /** What the comment answers, for dictation. */
+  quote?(): string
 } ) {
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
@@ -4111,7 +4117,7 @@ function PullRequestCommentComposer({
       {error != null && <p className="pr-action-error" role="alert">{error}</p>}
       <footer>
         <small>⌘/Ctrl+Enter to submit</small>
-        <DictationButton input={commentInput} onChange={setBody} disabled={busy} standing={!compact} />
+        <DictationButton input={commentInput} onChange={setBody} disabled={busy} standing={!compact} quote={quote} />
         <button
           type="button"
           disabled={busy || !body.trim()}
@@ -4510,6 +4516,7 @@ function ReviewCommentThreadItem({
       )}
       {onReply != null && (
         <ReviewCommentReplyComposer
+          quote={() => [`${thread.comment.path}\n${thread.comment.diffHunk}`, thread.comment.body, ...thread.replies.map(({ body }) => body)].join('\n\n')}
           onReply={(body) => onReply(body, thread.comment.id)}
         />
       )}
@@ -4518,8 +4525,10 @@ function ReviewCommentThreadItem({
 }
 
 function ReviewCommentReplyComposer({
+  quote,
   onReply,
 }: {
+  quote(): string
   onReply(body: string): Promise<void>
 }) {
   const [open, setOpen] = useState(false)
@@ -4537,6 +4546,7 @@ function ReviewCommentReplyComposer({
   return (
     <PullRequestCommentComposer
       compact
+      quote={quote}
       heading="Reply"
       placeholder="Reply to this comment…"
       submitLabel="Reply"
@@ -6457,6 +6467,7 @@ function Inspector({
                   {editing ? (
                     <CommentEditor
                       comment={annotation.comment ?? ''}
+                      quote={() => dictationQuote(files, annotation, replies)}
                       intent={annotation.intent}
                       value={drafts[annotation.id]?.comment ?? annotation.comment ?? ''}
                       onValueChange={(comment) => setDraftComment(annotation.id, comment)}
@@ -6553,6 +6564,7 @@ function Inspector({
                   {editingId === `reply:${annotation.id}` && (
                     <CommentEditor
                       comment=""
+                      quote={() => dictationQuote(files, annotation, [annotation, ...replies])}
                       value={drafts[`reply:${annotation.id}`]?.comment ?? ''}
                       onValueChange={(comment) => setDraftComment(`reply:${annotation.id}`, comment)}
                       onCancel={stopEditing}
@@ -6579,6 +6591,7 @@ function Inspector({
                         {replyEditing ? (
                           <CommentEditor
                             comment={reply.comment ?? ''}
+                            quote={() => dictationQuote(files, annotation, [annotation, ...replies.filter(({ id }) => id !== reply.id)])}
                             value={drafts[reply.id]?.comment ?? reply.comment ?? ''}
                             onValueChange={(comment) => setDraftComment(reply.id, comment)}
                             caretOffset={caretOffset ?? undefined}
@@ -6673,6 +6686,7 @@ function CommentEditor({
   caretOffset,
   value: controlledValue,
   intentValue,
+  quote,
   onValueChange,
   onIntentChange,
   onCancel,
@@ -6685,6 +6699,8 @@ function CommentEditor({
   caretOffset?: number
   value?: string
   intentValue?: AnnotationIntent
+  /** What the comment is about, for dictation. */
+  quote?(): string
   onValueChange?(value: string): void
   onIntentChange?(intent: AnnotationIntent): void
   onCancel(): void
@@ -6736,7 +6752,7 @@ function CommentEditor({
         <button disabled={busy} onClick={onCancel}>
           Cancel
         </button>
-        <DictationButton input={textareaRef} onChange={setValue} disabled={busy} />
+        <DictationButton input={textareaRef} onChange={setValue} disabled={busy} quote={quote} />
         <button
           disabled={busy || !value.trim()}
           onClick={() => void save()}
@@ -6888,10 +6904,12 @@ function ReviewCommentToggle({
 
 function InlineComposer({
   selection,
+  files,
   onCancel,
   onSubmitted,
 }: {
   selection: CodeViewLineSelection
+  files: FileDiffMetadata[]
   onCancel(): void
   onSubmitted(): Promise<void>
 }) {
@@ -6967,6 +6985,7 @@ function InlineComposer({
         <div>
           <small>Enter · Shift Enter</small>
           <DictationButton input={commentInput} disabled={draft.busy}
+            quote={() => dictationQuote(files, { filePath: selection.id, ...annotationRangeFromSelection(selection) })}
             onChange={comment => setDraft(current => ({ ...current, comment }))} />
           <button disabled={!draft.comment.trim() || draft.busy} onClick={() => void submit()}>
             {draft.intent === 'review-comment' && reviewCommentAvailable ? 'Add review comment' : 'Add annotation'}
@@ -6979,6 +6998,7 @@ function InlineComposer({
 
 function InlineAnnotation({
   annotation,
+  files,
   replies,
   interactive = true,
   onHover,
@@ -6988,6 +7008,7 @@ function InlineAnnotation({
   onReply,
 }: {
   annotation: SessionAnnotation
+  files: FileDiffMetadata[]
   replies: SessionAnnotation[]
   interactive?: boolean
   onHover?(annotationId: string | null): void
@@ -7088,6 +7109,7 @@ function InlineAnnotation({
           reviewCommentAvailable={reviewCommentAvailable}
           autoFocus={live}
           caretOffset={caretOffset ?? undefined}
+          quote={() => dictationQuote(files, annotation, replies)}
           value={ui.draft}
           intentValue={ui.draftIntent}
           onValueChange={(draft) => setUi((current) => ({ ...current, draft }))}
@@ -7110,6 +7132,7 @@ function InlineAnnotation({
         <CommentEditor
           comment=""
           autoFocus={live}
+          quote={() => dictationQuote(files, annotation, [annotation, ...replies])}
           value={ui.draft}
           onValueChange={(draft) => setUi((current) => ({ ...current, draft }))}
           onCancel={closeEditor}
@@ -7162,6 +7185,7 @@ function InlineAnnotation({
               <CommentEditor
                 comment={reply.comment ?? ''}
                 autoFocus={live}
+                quote={() => dictationQuote(files, annotation, [annotation, ...replies.filter(({ id }) => id !== reply.id)])}
                 caretOffset={caretOffset ?? undefined}
                 value={ui.draft}
                 onValueChange={(draft) => setUi((current) => ({ ...current, draft }))}

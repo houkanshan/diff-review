@@ -11,9 +11,19 @@ export interface VoiceState {
   canRetry?: boolean
 }
 
+/** Helps a host that tidies the text recognize names. */
+export interface DictationContext {
+  /** What is being commented on. */
+  quote?: string
+  /** The field's current text. */
+  draft?: string
+}
+
 export type StartDictation = (
   update: (state: VoiceState) => void,
   insert: (spoken: string) => void,
+  /** Read when the recording ends. */
+  context: () => DictationContext,
 ) => { close(): void; finish(): void; retry(): void }
 
 export function microphoneAvailable() {
